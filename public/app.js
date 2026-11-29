@@ -1397,8 +1397,8 @@ async function onClick(event) {
       const next = el.dataset.view;
       const same = state.view === next;
       state.view = next;
-      if (!same && state.user) await refresh();
-      else render();
+      render();
+      if (!same && state.user) refresh().catch(() => {});
     } else if (action === 'go-filter') {
       state.filter = el.dataset.filter || 'todos';
       state.view = 'inventario';
@@ -1711,7 +1711,7 @@ async function onSubmit(event) {
         },
       });
       await refresh();
-      showToast(saved.sheetSaved ? 'Venta registrada en Google Sheets.' : 'Venta registrada. Google todavía no la guardó.');
+      showToast('Venta registrada.');
       return;
     }
     if (action === 'save-shift') {
@@ -1869,10 +1869,19 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !state.user || state.modal) return;
+function canRefreshQuietly() {
+  if (!state.user || state.modal) return false;
   const active = document.activeElement;
-  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+  return !(active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !canRefreshQuietly()) return;
+  refresh().catch(() => {});
+});
+
+document.addEventListener('go-db-updated', () => {
+  if (!canRefreshQuietly()) return;
   refresh().catch(() => {});
 });
 

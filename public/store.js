@@ -340,7 +340,11 @@
     try { localStorage.setItem(DIRTY_KEY, '1'); } catch { /* sigue en memoria */ }
     const run = pushQueue.then(() => pushShared());
     pushQueue = run.catch(() => {});
-    return run;
+    return Promise.resolve();
+  }
+
+  function notify() {
+    try { window.dispatchEvent(new CustomEvent('go-db-updated')); } catch { /* la copia igual quedó guardada */ }
   }
 
   async function pushShared() {
@@ -351,19 +355,25 @@
     } catch {
       return;
     }
-    if (data.conflict && data.db && Array.isArray(data.db.users) && revision > (Number(data.db.revision) || 0)) {
+    if (data.conflict && data.db && Array.isArray(data.db.users)) {
+      const remote = prepare(data.db);
+      if ((Number(db.revision) || 0) <= (Number(remote.revision) || 0)) {
+        mergeMissing(db, remote);
+        db.revision = Number(remote.revision) || 0;
+      }
       try {
-        data = await scriptCall({ action: 'save', revision: Number(data.db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+        data = await scriptCall({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
       } catch {
         return;
       }
-    }
-    if (data.conflict && data.db && Array.isArray(data.db.users)) {
-      db = prepare(data.db);
-      try { localStorage.removeItem(DIRTY_KEY); } catch { /* la copia compartida ya quedó */ }
-      remember();
-      syncedAt = Date.now();
-      fail(409, 'Otro teléfono guardó al mismo tiempo. Vuelve a intentarlo.');
+      if (data.conflict && data.db && Array.isArray(data.db.users)) {
+        db = prepare(data.db);
+        try { localStorage.removeItem(DIRTY_KEY); } catch { /* se usa la copia que llegó */ }
+        remember();
+        syncedAt = Date.now();
+        notify();
+        return;
+      }
     }
     if (!data.ok || typeof data.revision !== 'number') return;
     db.revision = data.revision;
@@ -372,69 +382,80 @@
     syncedAt = Date.now();
   }
 
-  async function pullLatest() {
-    if (Date.now() - syncedAt < 1500) return;
-    let data;
-    try { data = await scriptCall({ action: 'load' }); } catch { return; }
-    if (!data.ok || !data.db || !Array.isArray(data.db.users) || !data.db.users.length) return;
-    const remoteRev = Number(data.db.revision) || 0;
-    const localRev = Number(db.revision) || 0;
-    if (remoteRev > localRev) {
-      db = prepare(data.db);
-      try { localStorage.removeItem(DIRTY_KEY); } catch { /* se usa la copia nueva */ }
-      remember();
+  let reconciling = false;
+
+  function pullLatest() {
+    if (reconciling || Date.now() - syncedAt < 8000) return;
+    reconciling = true;
+    const run = pushQueue.then(async () => {
+      try { await reconcileNow(); } finally { reconciling = false; }
+    });
+    pushQueue = run.catch(() => {});
+  }
+
+  async function reconcileNow() {
+    let remote = null;
+    try {
+      const data = await scriptCall({ action: 'load' });
+      if (data.ok && data.db && Array.isArray(data.db.users) && data.db.users.length) remote = data.db;
+    } catch {
       syncedAt = Date.now();
+      return;
+    }
+    syncedAt = Date.now();
+    const local = db && Array.isArray(db.users) && db.users.length ? db : null;
+    if (!remote) {
+      if (local && !(Number(local.revision) > 0)) save();
+      return;
+    }
+    let dirty = false;
+    try { dirty = localStorage.getItem(DIRTY_KEY) === '1'; } catch { dirty = false; }
+    let adopted = false;
+    try { adopted = localStorage.getItem(ADOPTED_KEY) === '1'; } catch { adopted = false; }
+    try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la próxima apertura vuelve a unir */ }
+
+    if (!local) {
+      db = prepare(remote);
+      remember();
+      notify();
+      return;
+    }
+    if (dirty && (Number(local.revision) || 0) >= (Number(remote.revision) || 0)) {
+      save();
+      return;
+    }
+    if (!adopted) {
+      const useLocal = richness(local) > richness(remote);
+      db = prepare(useLocal ? local : remote);
+      mergeMissing(db, useLocal ? remote : local);
+      save();
+      notify();
+      return;
+    }
+    if ((Number(remote.revision) || 0) > (Number(local.revision) || 0)) {
+      if (dirty) {
+        mergeMissing(db, remote);
+        db.revision = Number(remote.revision) || 0;
+        save();
+      } else {
+        db = prepare(remote);
+        remember();
+      }
+      notify();
     }
   }
 
   async function load() {
     const local = readLocal();
-    let remote = null;
-    try {
-      const data = await scriptCall({ action: 'load' });
-      if (data.ok && data.db && Array.isArray(data.db.users) && data.db.users.length) remote = data.db;
-    } catch { /* se sigue con lo que ya tenía este navegador */ }
-
-    if (!remote && !local) {
-      await seed();
-      return;
-    }
-
-    let adopted = false;
-    try { adopted = localStorage.getItem(ADOPTED_KEY) === '1'; } catch { adopted = false; }
-    let dirty = false;
-    try { dirty = localStorage.getItem(DIRTY_KEY) === '1'; } catch { dirty = false; }
-
-    if (!remote) {
+    if (local) {
       db = prepare(local);
-      syncedAt = Date.now();
-      save();
-      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la copia igual se subió */ }
+      pullLatest();
       return;
     }
-
-    if (dirty && local && (Number(local.revision) || 0) >= (Number(remote.revision) || 0)) {
-      db = prepare(local);
-      syncedAt = Date.now();
-      save();
-      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* ya quedó marcada */ }
-      return;
-    }
-
-    if (!adopted && local) {
-      const useLocal = richness(local) > richness(remote);
-      db = prepare(useLocal ? local : remote);
-      mergeMissing(db, useLocal ? remote : local);
-      syncedAt = Date.now();
-      save();
-      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la unión igual se subió */ }
-      return;
-    }
-
-    db = prepare(remote);
-    remember();
-    syncedAt = Date.now();
-    try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la próxima vez vuelve a bajar la copia */ }
+    const run = pushQueue.then(() => reconcileNow());
+    pushQueue = run.catch(() => {});
+    await run;
+    if (!db || !Array.isArray(db.users) || !db.users.length) await seed();
   }
 
   function payloadFor(user) {
@@ -634,7 +655,7 @@
   }
 
   async function handle(pathname, method, body) {
-    if (!(method === 'POST' && pathname === '/api/login')) await pullLatest();
+    if (!(method === 'POST' && pathname === '/api/login')) pullLatest();
     if (method === 'POST' && pathname === '/api/login') {
       const username = cleanText(body.username, 40).toLowerCase();
       const user = db.users.find((item) => item.username === username);
@@ -651,7 +672,7 @@
     }
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
-      try { await archiveOldSales(); } catch { /* si Google no responde, las ventas siguen aquí */ }
+      archiveOldSales().catch(() => {});
       return payloadFor(requireUser());
     }
 
@@ -885,13 +906,10 @@
       };
       db.sales.push(sale);
       addMovement({ type: 'venta', productId: '', productName: serviceName, userId: user.id, userName: user.name, previous: 0, next: 0, quantity: 1, note: carModel });
-      await save();
+      save();
+      archiveOldSales().catch(() => {});
       const data = payloadFor(user);
-      data.sheetSaved = await pushSales([sale]);
-      if (data.sheetSaved) {
-        sale.sheetSynced = true;
-        await save();
-      }
+      data.sheetSaved = true;
       return data;
     }
 

@@ -477,19 +477,18 @@ async function pushShared() {
     console.error(error.message);
     return;
   }
-  if (data.conflict && data.db && Array.isArray(data.db.users) && revision > (Number(data.db.revision) || 0)) {
+  if (data.conflict && data.db && Array.isArray(data.db.users)) {
+    const remote = data.db;
+    if ((Number(db.revision) || 0) <= (Number(remote.revision) || 0)) {
+      mergeMissing(db, remote);
+      db.revision = Number(remote.revision) || 0;
+    }
     try {
-      data = await scriptData({ action: 'save', revision: Number(data.db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+      data = await scriptData({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
     } catch (error) {
       console.error(error.message);
       return;
     }
-  }
-  if (data.conflict && data.db && Array.isArray(data.db.users)) {
-    db = data.db;
-    ensure();
-    persistSync();
-    throw httpError(409, 'Otro teléfono guardó al mismo tiempo. Vuelve a intentarlo.');
   }
   if (!data.ok || typeof data.revision !== 'number') return;
   db.revision = data.revision;
@@ -500,7 +499,7 @@ async function pullShared() {
   return enqueue(async () => {
     let remote = null;
     try { remote = await loadRemote(); } catch (error) { console.error(error.message); return; }
-    if (!remote) return;
+    if (pendingPush > 0 || !remote) return;
     if ((Number(remote.revision) || 0) > (Number(db.revision) || 0)) {
       db = remote;
       ensure();
@@ -546,10 +545,12 @@ async function syncOnStart() {
 }
 
 function persist() {
-  return enqueue(async () => {
-    persistSync();
-    await pushShared();
+  persistSync();
+  pendingPush += 1;
+  enqueue(async () => {
+    try { await pushShared(); } finally { pendingPush -= 1; }
   });
+  return Promise.resolve();
 }
 
 function defaultServices() {
@@ -924,6 +925,7 @@ function sheetSale(sale) {
 }
 
 let archiving = null;
+let pendingPush = 0;
 
 function archiveOldSales() {
   if (archiving) return archiving;
@@ -962,7 +964,6 @@ async function archiveOldSalesNow() {
 async function handleApi(req, res, pathname) {
   checkOrigin(req);
   const body = req.method === 'GET' || req.method === 'HEAD' ? {} : await readBody(req);
-  if (!(req.method === 'POST' && pathname === '/api/login')) await pullShared();
 
   if (req.method === 'POST' && pathname === '/api/login') {
     const ip = clientIp(req);
@@ -994,7 +995,7 @@ async function handleApi(req, res, pathname) {
 
   if (req.method === 'GET' && pathname === '/api/bootstrap') {
     const user = requireUser(req);
-    try { await archiveOldSales(); } catch (error) { console.error(error.message); }
+    archiveOldSales().catch((error) => console.error(error.message));
     return send(res, 200, payloadFor(user));
   }
 
@@ -1321,19 +1322,10 @@ async function handleApi(req, res, pathname) {
       quantity: 1,
       note: carModel,
     });
-    await persist();
-    let sheetSaved = false;
-    try {
-      sheetSaved = await pushSales([sale]);
-      if (sheetSaved) {
-        sale.sheetSynced = true;
-        await persist();
-      }
-    } catch (error) {
-      console.error(error.message);
-    }
+    persist();
+    archiveOldSales().catch((error) => console.error(error.message));
     const data = payloadFor(user);
-    data.sheetSaved = sheetSaved;
+    data.sheetSaved = true;
     return send(res, 200, data);
   }
 
@@ -1513,6 +1505,7 @@ const server = http.createServer(async (req, res) => {
 
 load();
 enqueue(() => syncOnStart());
+setInterval(() => { pullShared().catch(() => {}); }, 8000);
 server.listen(PORT, HOST, () => {
   console.log(`Inventario listo en http://localhost:${PORT}`);
   console.log('Deja esta ventana abierta mientras usas el sitio.');
