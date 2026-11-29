@@ -390,10 +390,147 @@ function persistSync() {
   }
 }
 
-function persist() {
-  const run = saveQueue.then(() => persistSync());
-  saveQueue = run.catch((error) => console.error('No se pudo guardar', error));
+const ADOPTED_PATH = path.join(DATA_DIR, 'shared-adopted');
+
+function richness(data) {
+  if (!data || !Array.isArray(data.users)) return 0;
+  const sections = data.settings?.catalog?.sections || [];
+  const tires = sections.find((section) => section.id === 'venta_llanta');
+  return (data.sales || []).length * 20 + ((tires && tires.items) || []).length * 5 + (data.products || []).length + data.users.length;
+}
+
+function mergeMissing(base, extra) {
+  if (!extra) return;
+  base.users ||= [];
+  (extra.users || []).forEach((user) => {
+    if (!user || !user.username) return;
+    if (!base.users.some((item) => item.username === user.username)) base.users.push(user);
+  });
+  ['products', 'sales', 'payments', 'shifts'].forEach((key) => {
+    base[key] ||= [];
+    const ids = new Set(base[key].map((item) => item && item.id));
+    (extra[key] || []).forEach((item) => {
+      if (!item || !item.id || ids.has(item.id)) return;
+      base[key].push(item);
+      ids.add(item.id);
+    });
+  });
+  const sections = base.settings?.catalog?.sections || [];
+  const section = sections.find((item) => item.id === 'venta_llanta');
+  const extraSection = (extra.settings?.catalog?.sections || []).find((item) => item.id === 'venta_llanta');
+  if (!section || !extraSection) return;
+  section.items ||= [];
+  const names = new Set(section.items.map((item) => String(item.name || '').trim().toLowerCase()));
+  (extraSection.items || []).forEach((item) => {
+    const name = String(item && item.name || '').trim().toLowerCase();
+    if (!name || names.has(name)) return;
+    section.items.push(item);
+    names.add(name);
+  });
+}
+
+function enqueue(task) {
+  const run = saveQueue.then(task);
+  saveQueue = run.catch((error) => console.error(error && error.message ? error.message : error));
   return run;
+}
+
+async function scriptData(payload) {
+  const response = await requestText(SHEET_URL, 'POST', JSON.stringify(payload), 5, 35000);
+  let data = {};
+  try { data = JSON.parse(response.body || '{}'); } catch { data = {}; }
+  if ((response.status || 0) < 200 || response.status >= 300) throw new Error('Google no respondió.');
+  return data;
+}
+
+async function loadRemote() {
+  const data = await scriptData({ action: 'load' });
+  if (!data.ok || !data.db || !Array.isArray(data.db.users) || !data.db.users.length) return null;
+  return data.db;
+}
+
+async function pushShared() {
+  const revision = Number(db.revision) || 0;
+  let data;
+  try {
+    data = await scriptData({ action: 'save', revision, db: JSON.parse(JSON.stringify(db)) });
+  } catch (error) {
+    console.error(error.message);
+    return;
+  }
+  if (data.conflict && data.db && Array.isArray(data.db.users) && revision > (Number(data.db.revision) || 0)) {
+    try {
+      data = await scriptData({ action: 'save', revision: Number(data.db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+    } catch (error) {
+      console.error(error.message);
+      return;
+    }
+  }
+  if (data.conflict && data.db && Array.isArray(data.db.users)) {
+    db = data.db;
+    ensure();
+    persistSync();
+    throw httpError(409, 'Otro teléfono guardó al mismo tiempo. Vuelve a intentarlo.');
+  }
+  if (!data.ok || typeof data.revision !== 'number') return;
+  db.revision = data.revision;
+  persistSync();
+}
+
+async function pullShared() {
+  return enqueue(async () => {
+    let remote = null;
+    try { remote = await loadRemote(); } catch (error) { console.error(error.message); return; }
+    if (!remote) return;
+    if ((Number(remote.revision) || 0) > (Number(db.revision) || 0)) {
+      db = remote;
+      ensure();
+      persistSync();
+    }
+  });
+}
+
+function markAdopted() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(ADOPTED_PATH, new Date().toISOString());
+  } catch { /* la próxima apertura vuelve a unir las copias */ }
+}
+
+async function syncOnStart() {
+  let remote = null;
+  try { remote = await loadRemote(); } catch (error) { console.error(error.message); return; }
+  if (!remote) {
+    await pushShared();
+    if ((Number(db.revision) || 0) > 0) markAdopted();
+    return;
+  }
+  if (!fs.existsSync(ADOPTED_PATH)) {
+    const localCopy = JSON.parse(JSON.stringify(db));
+    if (richness(localCopy) > richness(remote)) {
+      mergeMissing(db, remote);
+    } else {
+      db = remote;
+      ensure();
+      mergeMissing(db, localCopy);
+    }
+    markAdopted();
+    persistSync();
+    await pushShared();
+    return;
+  }
+  if ((Number(remote.revision) || 0) > (Number(db.revision) || 0)) {
+    db = remote;
+    ensure();
+    persistSync();
+  }
+}
+
+function persist() {
+  return enqueue(async () => {
+    persistSync();
+    await pushShared();
+  });
 }
 
 function defaultServices() {
@@ -675,7 +812,7 @@ function withAddons(serviceName, description, catalogPrice, extraPatches, extraV
   };
 }
 
-function requestText(url, method, body, redirects) {
+function requestText(url, method, body, redirects, timeoutMs) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const req = https.request({
@@ -686,14 +823,14 @@ function requestText(url, method, body, redirects) {
     }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
         res.resume();
-        resolve(requestText(new URL(res.headers.location, url).toString(), 'GET', null, redirects - 1));
+        resolve(requestText(new URL(res.headers.location, url).toString(), 'GET', null, redirects - 1, timeoutMs));
         return;
       }
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks).toString('utf8') }));
     });
-    req.setTimeout(12000, () => req.destroy(new Error('Google Sheets no respondió.')));
+    req.setTimeout(timeoutMs || 12000, () => req.destroy(new Error('Google no respondió.')));
     req.on('error', reject);
     if (body) req.write(body);
     req.end();
@@ -806,6 +943,7 @@ async function archiveOldSalesNow() {
 async function handleApi(req, res, pathname) {
   checkOrigin(req);
   const body = req.method === 'GET' || req.method === 'HEAD' ? {} : await readBody(req);
+  await pullShared();
 
   if (req.method === 'POST' && pathname === '/api/login') {
     const ip = clientIp(req);
@@ -1355,6 +1493,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 load();
+enqueue(() => syncOnStart());
 server.listen(PORT, HOST, () => {
   console.log(`Inventario listo en http://localhost:${PORT}`);
   console.log('Deja esta ventana abierta mientras usas el sitio.');

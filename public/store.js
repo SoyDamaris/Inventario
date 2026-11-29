@@ -1,11 +1,15 @@
-/* En GitHub Pages no hay servidor. Esta capa guarda el inventario en el navegador
-   y responde las mismas rutas /api que usa la aplicación local. */
+/* En GitHub Pages no hay servidor. El inventario compartido vive en Google
+   y cada navegador guarda una copia para poder abrir la app. */
 (function () {
   const host = location.hostname;
-  if (host !== 'github.io' && !host.endsWith('.github.io')) return;
+  const browserStore = host === 'github.io' || host.endsWith('.github.io');
+  if (!browserStore) return;
 
   const DB_KEY = 'go-services-db';
   const SID_KEY = 'go-services-sid';
+  const ADOPTED_KEY = 'go-shared-adopted';
+  const DIRTY_KEY = 'go-shared-dirty';
+  const nativeFetch = window.fetch.bind(window);
   const PATCH_EXTRA = 2;
   const VALVE_EXTRA = 2;
   const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxH0jHhTYSbOi_n6Rqgu4AWC5JpejWLHjY2ieU3s8CBpJne_mwO3uJXQvK_dRyQGF33/exec';
@@ -222,10 +226,6 @@
     db.settings.catalog = catalog;
   }
 
-  function save() {
-    localStorage.setItem(DB_KEY, JSON.stringify(db));
-  }
-
   async function seed() {
     const now = new Date().toISOString();
     const gerente = { id: uid('usr'), name: 'Gerente', username: 'gerente', passwordHash: await hashPassword('gerente123'), role: 'gerente', commissionPercent: 0, hourlyRate: 0, active: true, demo: false, createdAt: now };
@@ -239,35 +239,193 @@
       sales: [],
       payments: [],
       movements: [],
+      revision: 0,
     };
-    save();
+    remember();
+  }
+
+  function remember() {
+    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch { /* este navegador no dejó guardar */ }
+  }
+
+  function readLocal() {
+    try {
+      const data = JSON.parse(localStorage.getItem(DB_KEY) || '');
+      if (!data || !Array.isArray(data.users) || !data.users.length) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function richness(data) {
+    if (!data || !Array.isArray(data.users)) return 0;
+    const sections = data.settings?.catalog?.sections || [];
+    const tires = sections.find((section) => section.id === 'venta_llanta');
+    return (data.sales || []).length * 20 + (tires?.items || []).length * 5 + (data.products || []).length + data.users.length;
+  }
+
+  function mergeMissing(base, extra) {
+    if (!extra) return;
+    base.users ||= [];
+    (extra.users || []).forEach((user) => {
+      if (!user?.username) return;
+      if (!base.users.some((item) => item.username === user.username)) base.users.push(user);
+    });
+    ['products', 'sales', 'payments', 'shifts'].forEach((key) => {
+      base[key] ||= [];
+      const ids = new Set(base[key].map((item) => item && item.id));
+      (extra[key] || []).forEach((item) => {
+        if (!item?.id || ids.has(item.id)) return;
+        base[key].push(item);
+        ids.add(item.id);
+      });
+    });
+    const section = (base.settings?.catalog?.sections || []).find((item) => item.id === 'venta_llanta');
+    const extraSection = (extra.settings?.catalog?.sections || []).find((item) => item.id === 'venta_llanta');
+    if (!section || !extraSection) return;
+    section.items ||= [];
+    const names = new Set(section.items.map((item) => String(item.name || '').trim().toLowerCase()));
+    (extraSection.items || []).forEach((item) => {
+      const name = String(item?.name || '').trim().toLowerCase();
+      if (!name || names.has(name)) return;
+      section.items.push(item);
+      names.add(name);
+    });
+  }
+
+  function prepare(data) {
+    data.settings ||= {};
+    const previousList = data.settings.catalog?.priceList;
+    data.settings.catalog = normalizeCatalog(data.settings.catalog);
+    if (previousList !== 2) {
+      const def = SECTION_DEFS.find((section) => section.id === 'reparacion');
+      const repair = data.settings.catalog.sections.find((section) => section.id === 'reparacion');
+      if (def && repair) {
+        repair.rims = def.rims.slice();
+        repair.prices = Object.fromEntries(def.rims.map((rim) => [rim, def.prices[rim]]));
+      }
+      data.settings.catalog.priceList = 2;
+    }
+    data.products ||= [];
+    data.shifts ||= [];
+    data.sales ||= [];
+    data.payments ||= [];
+    data.movements ||= [];
+    data.revision = Number(data.revision) || 0;
+    return data;
+  }
+
+  async function scriptCall(payload) {
+    const response = await nativeFetch(SHEET_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    const text = await response.text();
+    try { return JSON.parse(text); } catch { return {}; }
+  }
+
+  let pushQueue = Promise.resolve();
+  let syncedAt = 0;
+
+  function save() {
+    remember();
+    try { localStorage.setItem(DIRTY_KEY, '1'); } catch { /* sigue en memoria */ }
+    const run = pushQueue.then(() => pushShared());
+    pushQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function pushShared() {
+    const revision = Number(db.revision) || 0;
+    let data;
+    try {
+      data = await scriptCall({ action: 'save', revision, db: JSON.parse(JSON.stringify(db)) });
+    } catch {
+      return;
+    }
+    if (data.conflict && data.db && Array.isArray(data.db.users) && revision > (Number(data.db.revision) || 0)) {
+      try {
+        data = await scriptCall({ action: 'save', revision: Number(data.db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+      } catch {
+        return;
+      }
+    }
+    if (data.conflict && data.db && Array.isArray(data.db.users)) {
+      db = prepare(data.db);
+      try { localStorage.removeItem(DIRTY_KEY); } catch { /* la copia compartida ya quedó */ }
+      remember();
+      syncedAt = Date.now();
+      fail(409, 'Otro teléfono guardó al mismo tiempo. Vuelve a intentarlo.');
+    }
+    if (!data.ok || typeof data.revision !== 'number') return;
+    db.revision = data.revision;
+    try { localStorage.removeItem(DIRTY_KEY); } catch { /* ya se subió */ }
+    remember();
+    syncedAt = Date.now();
+  }
+
+  async function pullLatest() {
+    if (Date.now() - syncedAt < 1500) return;
+    let data;
+    try { data = await scriptCall({ action: 'load' }); } catch { return; }
+    if (!data.ok || !data.db || !Array.isArray(data.db.users) || !data.db.users.length) return;
+    const remoteRev = Number(data.db.revision) || 0;
+    const localRev = Number(db.revision) || 0;
+    if (remoteRev > localRev) {
+      db = prepare(data.db);
+      try { localStorage.removeItem(DIRTY_KEY); } catch { /* se usa la copia nueva */ }
+      remember();
+      syncedAt = Date.now();
+    }
   }
 
   async function load() {
+    const local = readLocal();
+    let remote = null;
     try {
-      db = JSON.parse(localStorage.getItem(DB_KEY) || '');
-      if (!db || !Array.isArray(db.users)) throw new Error('vacío');
-      db.settings ||= {};
-      const previousList = db.settings.catalog?.priceList;
-      db.settings.catalog = normalizeCatalog(db.settings.catalog);
-      if (previousList !== 2) {
-        const def = SECTION_DEFS.find((section) => section.id === 'reparacion');
-        const repair = db.settings.catalog.sections.find((section) => section.id === 'reparacion');
-        if (def && repair) {
-          repair.rims = def.rims.slice();
-          repair.prices = Object.fromEntries(def.rims.map((rim) => [rim, def.prices[rim]]));
-        }
-        db.settings.catalog.priceList = 2;
-        save();
-      }
-      db.products ||= [];
-      db.shifts ||= [];
-      db.sales ||= [];
-      db.payments ||= [];
-      db.movements ||= [];
-    } catch {
+      const data = await scriptCall({ action: 'load' });
+      if (data.ok && data.db && Array.isArray(data.db.users) && data.db.users.length) remote = data.db;
+    } catch { /* se sigue con lo que ya tenía este navegador */ }
+
+    if (!remote && !local) {
       await seed();
+      return;
     }
+
+    let adopted = false;
+    try { adopted = localStorage.getItem(ADOPTED_KEY) === '1'; } catch { adopted = false; }
+    let dirty = false;
+    try { dirty = localStorage.getItem(DIRTY_KEY) === '1'; } catch { dirty = false; }
+
+    if (!remote) {
+      db = prepare(local);
+      await save();
+      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la copia igual se subió */ }
+      return;
+    }
+
+    if (dirty && local && (Number(local.revision) || 0) >= (Number(remote.revision) || 0)) {
+      db = prepare(local);
+      await save();
+      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* ya quedó marcada */ }
+      return;
+    }
+
+    if (!adopted && local) {
+      const useLocal = richness(local) > richness(remote);
+      db = prepare(useLocal ? local : remote);
+      mergeMissing(db, useLocal ? remote : local);
+      await save();
+      try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la unión igual se subió */ }
+      return;
+    }
+
+    db = prepare(remote);
+    remember();
+    syncedAt = Date.now();
+    try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la próxima vez vuelve a bajar la copia */ }
   }
 
   function payloadFor(user) {
@@ -442,7 +600,7 @@
   async function pushSales(sales) {
     if (!sales.length) return true;
     try {
-      const response = await fetch(SHEET_URL, {
+      const response = await nativeFetch(SHEET_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ sales: sheetRows(sales) }),
@@ -463,10 +621,11 @@
     }
     const todayStr = today();
     db.sales = db.sales.filter((sale) => !sale.sheetSynced || String(sale.date || '') >= todayStr);
-    save();
+    await save();
   }
 
   async function handle(pathname, method, body) {
+    await pullLatest();
     if (method === 'POST' && pathname === '/api/login') {
       const username = cleanText(body.username, 40).toLowerCase();
       const user = db.users.find((item) => item.username === username);
@@ -495,7 +654,7 @@
       uniqueUsername(username, user.id);
       user.name = name;
       user.username = username;
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -505,7 +664,7 @@
       if (!(await verifyPassword(String(body.currentPassword || ''), user.passwordHash))) fail(400, 'La contraseña actual no coincide.');
       if (next.length < 4 || next.length > 72) fail(400, 'La nueva contraseña debe tener al menos 4 caracteres.');
       user.passwordHash = await hashPassword(next);
-      save();
+      await save();
       return { ok: true };
     }
 
@@ -514,7 +673,7 @@
       if (user.role !== 'gerente') {
         if (!Array.isArray(body.tires)) fail(403, 'No tienes permiso para esto.');
         replaceTires(body.tires);
-        save();
+        await save();
         return payloadFor(user);
       }
       if ('businessName' in body) db.settings.businessName = cleanText(body.businessName, 60) || 'Mi negocio';
@@ -524,7 +683,7 @@
       }
       if ('demo' in body) db.settings.demo = Boolean(body.demo);
       if (body.catalog) db.settings.catalog = catalogFromBody(body.catalog);
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -536,7 +695,7 @@
       db.payments = db.payments.filter((item) => !item.demo);
       db.movements = db.movements.filter((item) => !item.demo);
       db.settings.demo = false;
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -548,7 +707,7 @@
       touchProduct(product, user);
       db.products.push(product);
       addMovement({ type: 'alta', productId: product.id, productName: product.name, userId: user.id, userName: user.name, previous: 0, next: product.stock, quantity: product.stock, note: product.note || '' });
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -572,7 +731,7 @@
       if (previous !== stock || body.updateNote) {
         addMovement({ type: 'ajuste', productId: product.id, productName: product.name, userId: user.id, userName: user.name, previous, next: stock, quantity: stock, note: body.updateNote ? product.note : '' });
       }
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -594,7 +753,7 @@
         db.products[index] = next;
         addMovement({ type: previous.stock !== next.stock ? 'ajuste' : 'edicion', productId: next.id, productName: next.name, userId: user.id, userName: user.name, previous: previous.stock, next: next.stock, quantity: next.stock, note: next.note || '' });
       }
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -607,7 +766,7 @@
       employee.demo = false;
       employee.createdAt = new Date().toISOString();
       db.users.push(employee);
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -616,7 +775,7 @@
       const user = requireUser('gerente');
       const employee = findEmployee(decodeURIComponent(employeeId[1]));
       db.users = db.users.filter((item) => item.id !== employee.id);
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -635,7 +794,7 @@
         active: next.active,
         passwordHash: next.passwordHash,
       });
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -717,12 +876,12 @@
       };
       db.sales.push(sale);
       addMovement({ type: 'venta', productId: '', productName: serviceName, userId: user.id, userName: user.name, previous: 0, next: 0, quantity: 1, note: carModel });
-      save();
+      await save();
       const data = payloadFor(user);
       data.sheetSaved = await pushSales([sale]);
       if (data.sheetSaved) {
         sale.sheetSynced = true;
-        save();
+        await save();
       }
       return data;
     }
@@ -734,7 +893,7 @@
       if (!sale) fail(404, 'No se encontró esa venta.');
       if (user.role !== 'gerente' && sale.employeeId !== user.id) fail(403, 'No tienes permiso para esto.');
       db.sales = db.sales.filter((item) => item.id !== sale.id);
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -745,7 +904,7 @@
       if (!sale || sale.voided) fail(404, 'No se encontró esa venta.');
       if (user.role !== 'gerente' && !(sale.employeeId === user.id && sale.date === today())) fail(403, 'Solo puedes anular una venta tuya del día.');
       sale.voided = true;
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -761,7 +920,7 @@
         createdAt: new Date().toISOString(),
         demo: false,
       });
-      save();
+      await save();
       return payloadFor(user);
     }
 
@@ -771,15 +930,15 @@
       const id = decodeURIComponent(paymentId[1]);
       if (!db.payments.some((item) => item.id === id)) fail(404, 'No se encontró ese pago.');
       db.payments = db.payments.filter((item) => item.id !== id);
-      save();
+      await save();
       return payloadFor(requireUser('gerente'));
     }
 
     fail(404, 'No se encontró lo que buscabas.');
   }
 
-  const nativeFetch = window.fetch.bind(window);
   let ready = null;
+  let turn = Promise.resolve();
 
   window.fetch = function (input, init) {
     const raw = typeof input === 'string' ? input : String(input && input.url || '');
@@ -791,8 +950,13 @@
     if (init && init.body) {
       try { body = JSON.parse(init.body); } catch { body = {}; }
     }
-    ready ||= load();
-    return ready.then(() => handle(pathname, method, body)).then((data) => new Response(JSON.stringify(data), {
+    const job = turn.then(async () => {
+      ready ||= load();
+      await ready;
+      return handle(pathname, method, body);
+    });
+    turn = job.catch(() => {});
+    return job.then((data) => new Response(JSON.stringify(data), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })).catch((error) => new Response(JSON.stringify({ error: error.message || 'No se pudo completar.' }), {

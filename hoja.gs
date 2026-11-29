@@ -6,6 +6,9 @@ var HEADERS = ['Id', 'Día', 'Semana', 'Fecha', 'Hora', 'Empleado', 'Servicio', 
 function doPost(e) {
   var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var data = JSON.parse(raw);
+  if (data.action === 'load' || data.action === 'save') {
+    return ContentService.createTextOutput(JSON.stringify(shopDb_(data))).setMimeType(ContentService.MimeType.JSON);
+  }
   var removed = quitarPruebas_();
   var folder = folderByName_();
   var touched = {};
@@ -66,6 +69,50 @@ function doPost(e) {
     removed: removed,
     written: written
   })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function shopDb_(data) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+  } catch (err) {
+    return { ok: false, error: 'ocupado' };
+  }
+  try {
+    var file = shopFile_();
+    var current = readShop_(file);
+    if (data.action === 'load') return { ok: true, db: current };
+    var sent = data.db;
+    if (!sent || !sent.users || !sent.users.length) return { ok: false, error: 'vacío' };
+    var hasUsers = current.users && current.users.length;
+    var currentRev = hasUsers ? (Number(current.revision) || 0) : 0;
+    var sentRev = Number(data.revision);
+    if (isNaN(sentRev)) sentRev = 0;
+    if (hasUsers && sentRev !== currentRev) return { ok: false, conflict: true, db: current };
+    sent.revision = currentRev + 1;
+    file.setContent(JSON.stringify(sent));
+    return { ok: true, revision: sent.revision };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function shopFile_() {
+  var folder = folderByName_();
+  var files = folder.getFilesByName('Inventario.json');
+  if (files.hasNext()) return files.next();
+  return folder.createFile('Inventario.json', '{"users":[]}', MimeType.PLAIN_TEXT);
+}
+
+function readShop_(file) {
+  try {
+    var parsed = JSON.parse(file.getBlob().getDataAsString() || '{}');
+    if (!parsed || typeof parsed !== 'object') return { users: [] };
+    if (!parsed.users) parsed.users = [];
+    return parsed;
+  } catch (err) {
+    return { users: [] };
+  }
 }
 
 function quitarPruebas_() {

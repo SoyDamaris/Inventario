@@ -893,7 +893,7 @@ function tireFields() {
   const rows = items.map((item, index) => `<div class="tire-row">
     <span>${index + 1}.</span>
     <input type="hidden" name="tireId${index}" value="${esc(item.id)}">
-    <input name="tireName${index}" maxlength="80" value="${esc(item.name || '')}" placeholder="Nombre de la llanta">
+    <input name="tireName${index}" maxlength="80" value="${esc(item.name || '')}" placeholder="Modelo de la llanta">
     <input name="tirePrice${index}" inputmode="decimal" value="${item.price ? esc(item.price) : ''}" placeholder="Precio">
     <button class="btn danger small" type="button" data-action="remove-tire" data-index="${index}">Quitar</button>
   </div>`).join('');
@@ -904,7 +904,7 @@ function tireFields() {
 
 function tirePage() {
   return `<form data-action="save-settings">
-    <p class="lead">Aquí se agregan y se quitan las llantas del registro de ventas. Quitar la saca de la lista enseguida. Para dejar una llanta nueva, escribe el nombre y el precio y pulsa Guardar llantas.</p>
+    <p class="lead">Escribe el modelo y el precio de cada llanta. Puedes agregar varias. Quitar la borra enseguida. Guardar llantas la deja en este teléfono y en los demás.</p>
     <div class="sale-section"><h3>Venta de llanta</h3>${tireFields()}</div>
     <button class="btn" type="submit">Guardar llantas</button>
   </form>`;
@@ -1093,7 +1093,7 @@ function salesSections(manager) {
           const price = Number(item.price) || 0;
           return `<button class="btn ghost" type="button" data-action="pick-option" data-section="${section.id}" data-item="${esc(item.id)}">${index + 1}. ${esc(item.name)} · ${priceLabel(price)}</button>`;
         }).join('')}</div>`
-        : `<p class="muted">${manager ? 'Agrega cada llanta en Cuentas, con su precio.' : 'La gerencia todavía no cargó las llantas.'}</p>`;
+        : `<p class="muted">${manager ? 'Agrega cada llanta en Cuentas, con su modelo y su precio.' : 'Agrega el modelo y el precio en Llantas.'}</p>`;
     }
     const note = section.id === 'reparacion'
       ? `<p class="muted">Elige el Rim. La válvula de la lista se cobra aparte. Abajo puedes sumar parches y válvulas, a ${money(2)} cada uno.</p>`
@@ -1394,8 +1394,11 @@ async function onClick(event) {
   const action = el.dataset.action;
   try {
     if (action === 'go') {
-      state.view = el.dataset.view;
-      render();
+      const next = el.dataset.view;
+      const same = state.view === next;
+      state.view = next;
+      if (!same && state.user) await refresh();
+      else render();
     } else if (action === 'go-filter') {
       state.filter = el.dataset.filter || 'todos';
       state.view = 'inventario';
@@ -1473,7 +1476,7 @@ async function onClick(event) {
       if (sectionId !== 'otros') {
         const quote = quoteSelection({ sectionId, rim, itemId, extraPatches: '0' });
         if (!(quote.total > 0)) {
-          showToast('Esa opción todavía no tiene precio. La gerencia lo anota en Cuentas.', 'err');
+          showToast(state.user?.role === 'empleado' ? 'Esa opción todavía no tiene precio. Si es una llanta, anótala en Llantas.' : 'Esa opción todavía no tiene precio. Anótala en Cuentas.', 'err');
           return;
         }
       }
@@ -1500,7 +1503,7 @@ async function onClick(event) {
       if (sectionId !== 'otros') {
         const quote = quoteSelection({ sectionId, rim, itemId, extraPatches: '0' });
         if (!(quote.total > 0)) {
-          showToast('Esa opción todavía no tiene precio. La gerencia lo anota en Cuentas.', 'err');
+          showToast(state.user?.role === 'empleado' ? 'Esa opción todavía no tiene precio. Si es una llanta, anótala en Llantas.' : 'Esa opción todavía no tiene precio. Anótala en Cuentas.', 'err');
           return;
         }
       }
@@ -1863,6 +1866,13 @@ document.addEventListener('keydown', (event) => {
     state.modal = null;
     render();
   }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !state.user || state.modal) return;
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+  refresh().catch(() => {});
 });
 
 async function init() {
