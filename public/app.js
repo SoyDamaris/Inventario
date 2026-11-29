@@ -284,7 +284,7 @@ function productGroups(products) {
 function allowedViews() {
   return state.user.role === 'gerente'
     ? [['inicio', 'Inicio', 'home'], ['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['equipo', 'Equipo y pagos', 'users'], ['cuentas', 'Cuentas', 'card']]
-    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['comisiones', 'Mis comisiones', 'coin']];
+    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['llantas', 'Llantas', 'box'], ['comisiones', 'Mis comisiones', 'coin']];
 }
 
 function currentView() {
@@ -436,6 +436,7 @@ function content() {
   if (view === 'ventas') return salesRegister();
   if (view === 'equipo') return team();
   if (view === 'cuentas') return accounts();
+  if (view === 'llantas') return tirePage();
   return commissionsPage();
 }
 
@@ -693,7 +694,7 @@ function accounts() {
         <label class="field"><span>Moneda</span><select name="currency">${['COP', 'MXN', 'USD', 'EUR', 'PEN', 'ARS', 'CLP'].map((code) => `<option ${code === state.settings.currency ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
       </div>
       <div class="section-head"><h2>Precios del registro de ventas</h2></div>
-      <p class="lead">Cada Rim y cada llanta tienen su precio. En cualquier venta, cada parche y cada válvula suman ${money(2)}.</p>
+      <p class="lead">Cada Rim y cada llanta tienen su precio. Quitar una llanta la saca de la lista enseguida. En cualquier venta, cada parche y cada válvula suman ${money(2)}.</p>
       ${catalogPriceEditor()}
       <button class="btn" type="submit">Guardar negocio</button>
     </form>
@@ -879,21 +880,66 @@ function catalogPriceEditor() {
     } else if (section.kind === 'single') {
       fields = `<label class="field"><span>Precio</span><input name="single-${section.id}" inputmode="decimal" value="${section.price ? esc(section.price) : ''}" placeholder="0"></label>`;
     } else {
-      const items = section.items || [];
-      const rows = items.map((item, index) => `<div class="tire-row">
-        <span>${index + 1}.</span>
-        <input type="hidden" name="tireId${index}" value="${esc(item.id)}">
-        <input name="tireName${index}" maxlength="80" value="${esc(item.name || '')}" placeholder="Nombre de la llanta">
-        <input name="tirePrice${index}" inputmode="decimal" value="${item.price ? esc(item.price) : ''}" placeholder="Precio">
-        <button class="btn ghost small" type="button" data-action="remove-tire" data-index="${index}">Quitar</button>
-      </div>`).join('');
-      fields = `${rows || '<p class="muted">Ninguna todavía. Agrega cada llanta con su precio.</p>'}
-        <input type="hidden" name="tireCount" value="${items.length}">
-        <button class="btn ghost small" type="button" data-action="add-tire">Agregar llanta</button>`;
+      fields = tireFields();
     }
     const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rim es la reparación. La válvula de la lista va aparte. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${fields}</div>`;
   }).join('');
+}
+
+function tireFields() {
+  const section = (catalog().sections || []).find((item) => item.id === 'venta_llanta') || { items: [] };
+  const items = section.items || [];
+  const rows = items.map((item, index) => `<div class="tire-row">
+    <span>${index + 1}.</span>
+    <input type="hidden" name="tireId${index}" value="${esc(item.id)}">
+    <input name="tireName${index}" maxlength="80" value="${esc(item.name || '')}" placeholder="Nombre de la llanta">
+    <input name="tirePrice${index}" inputmode="decimal" value="${item.price ? esc(item.price) : ''}" placeholder="Precio">
+    <button class="btn danger small" type="button" data-action="remove-tire" data-index="${index}">Quitar</button>
+  </div>`).join('');
+  return `${rows || '<p class="muted">Ninguna todavía. Agrega cada llanta con su precio.</p>'}
+    <input type="hidden" name="tireCount" value="${items.length}">
+    <button class="btn ghost small" type="button" data-action="add-tire">Agregar llanta</button>`;
+}
+
+function tirePage() {
+  return `<form data-action="save-settings">
+    <p class="lead">Aquí se agregan y se quitan las llantas del registro de ventas. Quitar la saca de la lista enseguida. Para dejar una llanta nueva, escribe el nombre y el precio y pulsa Guardar llantas.</p>
+    <div class="sale-section"><h3>Venta de llanta</h3>${tireFields()}</div>
+    <button class="btn" type="submit">Guardar llantas</button>
+  </form>`;
+}
+
+async function persistCatalogForm() {
+  const form = document.querySelector('form[data-action="save-settings"]');
+  const data = form ? Object.fromEntries(new FormData(form)) : {};
+  const draft = catalogFromAccountsForm();
+  const tires = draft.sections.find((section) => section.id === 'venta_llanta');
+  const items = (tires?.items || []).map((item) => ({
+    id: item.id,
+    name: String(item.name || '').trim(),
+    price: String(item.price ?? '').trim() === '' ? 0 : requireQty(item.price, 'El precio de la llanta'),
+  })).filter((item) => item.name);
+  if (state.user.role !== 'gerente') {
+    await api('/api/settings', { method: 'PUT', body: { tires: items } });
+  } else {
+    const sections = draft.sections.map((section) => {
+      if (section.kind === 'rims') {
+        const prices = {};
+        (section.rims || []).forEach((rim) => { prices[rim] = optionalPrice(section.prices[rim], `El precio del Rim ${rim}`); });
+        const extras = (section.extras || []).map((extra) => ({
+          id: extra.id,
+          name: extra.name,
+          price: optionalPrice(extra.price, `El precio de ${extra.name}`),
+        }));
+        return { id: section.id, prices, extras };
+      }
+      if (section.kind === 'single') return { id: section.id, price: optionalPrice(section.price, `El precio de ${section.name}`) };
+      return { id: section.id, items };
+    });
+    await api('/api/settings', { method: 'PUT', body: { businessName: data.businessName, currency: data.currency, catalog: { sections } } });
+  }
+  await refresh();
 }
 
 function optionalPrice(value, label) {
@@ -1490,9 +1536,18 @@ async function onClick(event) {
     } else if (action === 'remove-tire') {
       const next = catalogFromAccountsForm();
       const tires = next.sections.find((section) => section.id === 'venta_llanta');
-      if (tires) tires.items.splice(Number(el.dataset.index), 1);
+      const index = Number(el.dataset.index);
+      if (!tires || !Number.isInteger(index) || index < 0 || index >= tires.items.length) return;
+      tires.items.splice(index, 1);
       state.catalogDraft = next;
       render();
+      try {
+        await persistCatalogForm();
+      } catch (error) {
+        await refresh();
+        throw error;
+      }
+      showToast('Llanta quitada.');
     } else if (action === 'pay-method') {
       captureSaleFields();
       const method = el.dataset.method;
@@ -1702,31 +1757,8 @@ async function onSubmit(event) {
       return;
     }
     if (action === 'save-settings') {
-      const draft = catalogFromAccountsForm();
-      const sections = draft.sections.map((section) => {
-        if (section.kind === 'rims') {
-          const prices = {};
-          (section.rims || []).forEach((rim) => { prices[rim] = optionalPrice(section.prices[rim], `El precio del Rim ${rim}`); });
-          const extras = (section.extras || []).map((extra) => ({
-            id: extra.id,
-            name: extra.name,
-            price: optionalPrice(extra.price, `El precio de ${extra.name}`),
-          }));
-          return { id: section.id, prices, extras };
-        }
-        if (section.kind === 'single') return { id: section.id, price: optionalPrice(section.price, `El precio de ${section.name}`) };
-        return {
-          id: section.id,
-          items: (section.items || []).map((item) => ({
-            id: item.id,
-            name: item.name,
-            price: optionalPrice(item.price, 'El precio de la llanta'),
-          })),
-        };
-      });
-      await api('/api/settings', { method: 'PUT', body: { businessName: data.businessName, currency: data.currency, catalog: { sections } } });
-      await refresh();
-      showToast('Datos del negocio guardados.');
+      await persistCatalogForm();
+      showToast(state.user.role === 'gerente' ? 'Datos del negocio guardados.' : 'Llantas guardadas.');
       return;
     }
     if (action === 'save-profile') {

@@ -213,6 +213,15 @@
     };
   }
 
+  function replaceTires(items) {
+    const parsed = catalogFromBody({ sections: [{ id: 'venta_llanta', items: Array.isArray(items) ? items : [] }] });
+    const nextItems = parsed.sections.find((section) => section.id === 'venta_llanta').items;
+    const catalog = normalizeCatalog(db.settings.catalog);
+    const section = catalog.sections.find((item) => item.id === 'venta_llanta');
+    section.items = nextItems;
+    db.settings.catalog = catalog;
+  }
+
   function save() {
     localStorage.setItem(DB_KEY, JSON.stringify(db));
   }
@@ -501,7 +510,13 @@
     }
 
     if (method === 'PUT' && pathname === '/api/settings') {
-      const user = requireUser('gerente');
+      const user = requireUser();
+      if (user.role !== 'gerente') {
+        if (!Array.isArray(body.tires)) fail(403, 'No tienes permiso para esto.');
+        replaceTires(body.tires);
+        save();
+        return payloadFor(user);
+      }
       if ('businessName' in body) db.settings.businessName = cleanText(body.businessName, 60) || 'Mi negocio';
       if ('currency' in body) {
         if (!CURRENCIES.has(body.currency)) fail(400, 'Esa moneda no está disponible.');

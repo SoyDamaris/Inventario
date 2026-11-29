@@ -513,6 +513,15 @@ function commissionRate() {
   return 30;
 }
 
+function replaceTires(items) {
+  const parsed = catalogFromBody({ sections: [{ id: 'venta_llanta', items: Array.isArray(items) ? items : [] }] });
+  const nextItems = parsed.sections.find((section) => section.id === 'venta_llanta').items;
+  const catalog = normalizeCatalog(db.settings.catalog);
+  const section = catalog.sections.find((item) => item.id === 'venta_llanta');
+  section.items = nextItems;
+  db.settings.catalog = catalog;
+}
+
 function payloadFor(user) {
   const isManager = user.role === 'gerente';
   const employees = db.users.filter((item) => item.role === 'empleado').map(publicUser);
@@ -857,7 +866,13 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'PUT' && pathname === '/api/settings') {
-    const user = requireUser(req, 'gerente');
+    const user = requireUser(req);
+    if (user.role !== 'gerente') {
+      if (!Array.isArray(body.tires)) throw httpError(403, 'No tienes permiso para esto.');
+      replaceTires(body.tires);
+      await persist();
+      return send(res, 200, payloadFor(user));
+    }
     if ('businessName' in body) {
       db.settings.businessName = cleanText(body.businessName, 60) || 'Mi negocio';
     }
