@@ -68,14 +68,27 @@ function uid(prefix) {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
+function pbkdf2Hash(password, salt) {
+  return crypto.pbkdf2Sync(String(password), salt, 100000, 32, 'sha256');
+}
+
 function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 32).toString('hex');
-  return `${salt}:${hash}`;
+  const salt = crypto.randomBytes(16);
+  return `pbkdf2:${salt.toString('hex')}:${pbkdf2Hash(password, salt).toString('hex')}`;
 }
 
 function verifyPassword(password, stored) {
-  const [salt, hash] = String(stored || '').split(':');
+  const parts = String(stored || '').split(':');
+  if (parts[0] === 'pbkdf2') {
+    const salt = parts[1];
+    const hash = parts[2];
+    if (!salt || !hash) return false;
+    const verify = pbkdf2Hash(password, Buffer.from(salt, 'hex'));
+    const left = Buffer.from(hash, 'hex');
+    if (left.length !== verify.length) return false;
+    return crypto.timingSafeEqual(left, verify);
+  }
+  const [salt, hash] = parts;
   if (!salt || !hash) return false;
   const verify = crypto.scryptSync(String(password), salt, 32);
   const left = Buffer.from(hash, 'hex');
@@ -404,7 +417,13 @@ function mergeMissing(base, extra) {
   base.users ||= [];
   (extra.users || []).forEach((user) => {
     if (!user || !user.username) return;
-    if (!base.users.some((item) => item.username === user.username)) base.users.push(user);
+    const found = base.users.find((item) => item.username === user.username);
+    if (!found) {
+      base.users.push(user);
+      return;
+    }
+    const next = String(user.passwordHash || '');
+    if (next.startsWith('pbkdf2:') && !String(found.passwordHash || '').startsWith('pbkdf2:')) found.passwordHash = user.passwordHash;
   });
   ['products', 'sales', 'payments', 'shifts'].forEach((key) => {
     base[key] ||= [];
@@ -943,7 +962,7 @@ async function archiveOldSalesNow() {
 async function handleApi(req, res, pathname) {
   checkOrigin(req);
   const body = req.method === 'GET' || req.method === 'HEAD' ? {} : await readBody(req);
-  await pullShared();
+  if (!(req.method === 'POST' && pathname === '/api/login')) await pullShared();
 
   if (req.method === 'POST' && pathname === '/api/login') {
     const ip = clientIp(req);

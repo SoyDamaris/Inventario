@@ -270,7 +270,13 @@
     base.users ||= [];
     (extra.users || []).forEach((user) => {
       if (!user?.username) return;
-      if (!base.users.some((item) => item.username === user.username)) base.users.push(user);
+      const found = base.users.find((item) => item.username === user.username);
+      if (!found) {
+        base.users.push(user);
+        return;
+      }
+      const next = String(user.passwordHash || '');
+      if (next.startsWith('pbkdf2:') && !String(found.passwordHash || '').startsWith('pbkdf2:')) found.passwordHash = user.passwordHash;
     });
     ['products', 'sales', 'payments', 'shifts'].forEach((key) => {
       base[key] ||= [];
@@ -401,14 +407,16 @@
 
     if (!remote) {
       db = prepare(local);
-      await save();
+      syncedAt = Date.now();
+      save();
       try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la copia igual se subió */ }
       return;
     }
 
     if (dirty && local && (Number(local.revision) || 0) >= (Number(remote.revision) || 0)) {
       db = prepare(local);
-      await save();
+      syncedAt = Date.now();
+      save();
       try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* ya quedó marcada */ }
       return;
     }
@@ -417,7 +425,8 @@
       const useLocal = richness(local) > richness(remote);
       db = prepare(useLocal ? local : remote);
       mergeMissing(db, useLocal ? remote : local);
-      await save();
+      syncedAt = Date.now();
+      save();
       try { localStorage.setItem(ADOPTED_KEY, '1'); } catch { /* la unión igual se subió */ }
       return;
     }
@@ -625,7 +634,7 @@
   }
 
   async function handle(pathname, method, body) {
-    await pullLatest();
+    if (!(method === 'POST' && pathname === '/api/login')) await pullLatest();
     if (method === 'POST' && pathname === '/api/login') {
       const username = cleanText(body.username, 40).toLowerCase();
       const user = db.users.find((item) => item.username === username);

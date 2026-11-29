@@ -1621,6 +1621,7 @@ async function onSubmit(event) {
   if (button) button.disabled = true;
   try {
     if (action === 'login') {
+      if (button) button.textContent = 'Entrando…';
       const payload = await api('/api/login', { method: 'POST', body: { username: data.username, password: data.password } });
       apply(payload);
       state.view = payload.user.role === 'gerente' ? 'inicio' : 'inventario';
