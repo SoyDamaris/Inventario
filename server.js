@@ -26,7 +26,7 @@ const SECTION_DEFS = [
     kind: 'rims',
     rims: ['14', '15', '16', '17', '18', '19', '20'],
     prices: { 14: 5, 15: 5, 16: 6, 17: 7, 18: 8, 19: 9, 20: 10 },
-    extras: [{ id: 'valvula', name: 'Válvula', price: 5 }],
+    extras: [{ id: 'valvula', name: 'Válvulas', price: 5 }],
   },
   {
     id: 'balances',
@@ -989,7 +989,7 @@ function sheetSale(sale) {
   const time = sale.createdAt ? new Date(sale.createdAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '';
   const payment = Array.isArray(sale.payments) ? sale.payments.map((item) => `${PAY_LABEL[item.method] || item.method} ${item.amount}`).join(' + ') : '';
   const rim = String(sale.rim || '').split(',').map((item) => item.trim()).filter(Boolean).map((item) => (
-    /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvula' : '')
+    /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvulas' : '')
   )).filter(Boolean).join(', ');
   const parts = String(sale.date || '').split('-').map(Number);
   const weekday = parts[0] && parts[1] && parts[2]

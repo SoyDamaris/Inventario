@@ -15,7 +15,7 @@
   const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxH0jHhTYSbOi_n6Rqgu4AWC5JpejWLHjY2ieU3s8CBpJne_mwO3uJXQvK_dRyQGF33/exec';
   const CURRENCIES = new Set(['COP', 'MXN', 'USD', 'EUR', 'PEN', 'ARS', 'CLP']);
   const SECTION_DEFS = [
-    { id: 'reparacion', name: 'Reparación', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 5, 15: 5, 16: 6, 17: 7, 18: 8, 19: 9, 20: 10 }, extras: [{ id: 'valvula', name: 'Válvula', price: 5 }] },
+    { id: 'reparacion', name: 'Reparación', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 5, 15: 5, 16: 6, 17: 7, 18: 8, 19: 9, 20: 10 }, extras: [{ id: 'valvula', name: 'Válvulas', price: 5 }] },
     { id: 'balances', name: 'Balances', kind: 'rims', rims: ['14', '15', '16', '17', '18', '20'], prices: { 14: 4, 15: 4, 16: 5, 17: 5, 18: 5, 20: 5 } },
     { id: 'rotacion', name: 'Rotación', kind: 'rims', rims: ['14', '15', '16', '17', '18', '20'], prices: { 14: 3, 15: 3, 16: 4, 17: 4, 18: 4, 20: 4 } },
     { id: 'cambio', name: 'Cambio de llantas', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 3, 15: 3, 16: 4, 17: 4, 18: 4, 19: 5, 20: 5 } },
@@ -702,7 +702,7 @@
         employeeName: sale.employeeName || '',
         serviceName: sale.serviceName || '',
         rim: String(sale.rim || '').split(',').map((item) => item.trim()).filter(Boolean).map((item) => (
-          /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvula' : '')
+          /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvulas' : '')
         )).filter(Boolean).join(', '),
         extraPatches: sale.extraPatches || 0,
         extraValves: sale.extraValves || 0,

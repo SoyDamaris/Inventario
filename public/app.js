@@ -935,7 +935,7 @@ function catalogPriceEditor() {
     } else {
       fields = tireFields();
     }
-    const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rim es la reparación. La válvula de la lista va aparte. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
+    const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rim es la reparación. Válvulas, a 5 dólares, es para el carro que solo viene a cambiarlas. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${fields}</div>`;
   }).join('');
 }
@@ -1172,7 +1172,7 @@ function salesSections(manager) {
         : `<p class="muted">Agrega el modelo, el precio y la cantidad en Inventario.</p>`;
     }
     const note = section.id === 'reparacion'
-      ? `<p class="muted">Elige el Rim. La válvula de la lista se cobra aparte. Abajo puedes sumar parches y válvulas, a ${money(2)} cada uno.</p>`
+      ? `<p class="muted">Elige el Rim. Si el carro solo viene a cambiar válvulas, elige Válvulas: son ${money(5)}. Abajo, los parches y las válvulas que van con otra reparación suman ${money(2)} cada uno.</p>`
       : (section.id === 'lujo'
         ? '<p class="muted">Rim 14 y 15, y del 16 al 20.</p>'
         : (section.id === 'venta_llanta' ? '<p class="muted">Elige la llanta de la lista.</p>' : '<p class="muted">Elige el Rim.</p>'));
