@@ -183,6 +183,17 @@ function payLabel(emp) {
   return `${percentLabel(emp.commissionPercent)} de las ventas`;
 }
 
+function tireAmountOf(sale) {
+  if (sale && sale.tireAmount !== undefined && sale.tireAmount !== null && sale.tireAmount !== '') return roundMoney(Number(sale.tireAmount) || 0);
+  return roundMoney((sale?.lines || []).reduce((sum, line) => sum + (line.sectionId === 'venta_llanta' ? Number(line.price) || 0 : 0), 0));
+}
+
+function tireAside(sale) {
+  const amount = tireAmountOf(sale);
+  if (!(amount > 0) || sale.payMode === 'salario' || sale.voided) return '';
+  return ` <small>Llanta ${money(amount)} aparte</small>`;
+}
+
 function sumEmployee(emp, day) {
   const inDay = (date) => day === 'all' || String(date || '') === day;
   const allSales = state.sales.filter((item) => item.employeeId === emp.id && inDay(item.date));
@@ -191,6 +202,7 @@ function sumEmployee(emp, day) {
   const salesTotal = roundMoney(sales.reduce((total, item) => total + Number(item.total), 0));
   const paid = roundMoney(payments.reduce((total, item) => total + Number(item.amount), 0));
   const tips = roundMoney(sales.reduce((total, item) => total + (Number(item.tip) || 0), 0));
+  const tires = roundMoney(sales.reduce((total, item) => total + tireAmountOf(item), 0));
   const mode = payModeOf(emp);
   let earned = 0;
   let commission = 0;
@@ -205,7 +217,7 @@ function sumEmployee(emp, day) {
   const base = earned;
   earned = roundMoney(earned + tips);
   return {
-    salesTotal, commission, tips, paid, earned, base, mode,
+    salesTotal, commission, tips, tires, paid, earned, base, mode,
     owed: roundMoney(earned - paid),
     sales, allSales, payments,
   };
@@ -651,6 +663,7 @@ function employeeCard(emp) {
       <div><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       <div><span>${payName}</span><strong>${money(day.base)}</strong></div>
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
+      ${day.tires > 0 ? `<div><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
     </div>
     <div class="inline-actions" style="margin-top:12px">
       <button class="btn ghost small" type="button" data-action="toggle-employee" data-id="${esc(emp.id)}">${open ? 'Ocultar detalle' : 'Ver detalle'}</button>
@@ -665,7 +678,7 @@ function employeeDetail(emp, month) {
   const sales = [...month.allSales].sort(byDateDesc);
   return `<div class="detail">
     <h3>Ventas del día</h3>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}${sale.payMode === 'salario' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}${sale.payMode === 'salario' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
   </div>`;
 }
 
@@ -708,15 +721,16 @@ function commissionsPage() {
   const sales = [...day.allSales].sort(byDateDesc);
   const lead = payModeOf(state.user) === 'salario'
     ? `Tu salario es ${money(state.user.dailySalary || 0)} por día.`
-    : `Te corresponde el ${percentLabel(state.user.commissionPercent)} de lo que registres.`;
+    : `Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`;
   return `<p class="lead">${lead}</p>
     <div class="stats">
       <div class="stat accent"><span>${day.mode === 'salario' ? 'Salario del día' : 'Porcentaje del día'}</span><strong>${money(day.base)}</strong></div>
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
       <div class="stat"><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
+      ${day.tires > 0 ? `<div class="stat"><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
     </div>
     <div class="section-head"><h2>Ventas del día</h2>${daySelect()}</div>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
 }
 
 const METHOD_LABEL = { yappy: 'Yappy', yape: 'Yappy', efectivo: 'Efectivo', transferencia: 'Transferencia' };
@@ -1114,7 +1128,7 @@ function salesRegister() {
         <td data-label="Propina">${money(sale.tip || 0)}</td>
         <td data-label="Pago">${paymentText(sale)}</td>
         <td data-label="Total">${money(sale.total)}</td>
-        <td data-label="Porcentaje">${money(sale.voided || sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</td>
+        <td data-label="Porcentaje">${money(sale.voided || sale.payMode === 'salario' ? 0 : sale.commissionAmount)}${tireAside(sale)}</td>
         <td class="actions" data-label="Acciones">${sale.voided ? '<small>Anulada</small>' : `<button class="btn ghost small" type="button" data-action="delete-sale" data-id="${esc(sale.id)}">Quitar</button>`}</td>
       </tr>`).join('')}</tbody>
     </table></div>`     : '<div class="empty">No hay ventas en este día.</div>';

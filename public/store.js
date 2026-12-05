@@ -585,6 +585,10 @@
     return Math.min(1000000, count);
   }
 
+  function tireMerchandise(resolved) {
+    return roundMoney((resolved || []).reduce((sum, line) => sum + (line.sectionId === 'venta_llanta' ? Number(line.price) || 0 : 0), 0));
+  }
+
   function lineUnits(line) {
     if (String(line?.sectionId || '') !== 'venta_llanta') return 1;
     const count = Math.floor(Number(line?.qty ?? line?.quantity ?? 1));
@@ -963,13 +967,15 @@
       const total = charged;
       const payMode = employee.payMode === 'salario' ? 'salario' : 'porcentaje';
       const percent = payMode === 'salario' ? 0 : Number(employee.commissionPercent) || 0;
+      const tireAmount = tireMerchandise(resolved);
+      const commissionBase = payMode === 'salario' ? 0 : roundMoney(Math.max(0, total - tireAmount));
       let serviceName = resolved.map((line) => line.title).join(' + ');
       let description = resolved.map((line) => line.description).filter(Boolean).join('. ');
       if (bits.length) {
         serviceName = `${serviceName} · ${bits.join(' · ')}`;
         description = [description, bits.join(', ')].filter(Boolean).join('. ');
       }
-      description = [description, discount ? `Descuento ${discount}` : '', tip ? `Propina ${tip}` : ''].filter(Boolean).join('. ');
+      description = [description, discount ? `Descuento ${discount}` : '', tip ? `Propina ${tip}` : '', tireAmount > 0 && payMode === 'porcentaje' ? 'La llanta queda aparte del porcentaje' : ''].filter(Boolean).join('. ');
       applyTireStock(catalog, resolved);
       db.settings.catalog = catalog;
       const sale = {
@@ -995,7 +1001,9 @@
         total,
         payMode,
         commissionPercent: percent,
-        commissionAmount: roundMoney(total * percent / 100),
+        tireAmount,
+        commissionBase,
+        commissionAmount: roundMoney(commissionBase * percent / 100),
         date: today(),
         createdAt: new Date().toISOString(),
         voided: false,
