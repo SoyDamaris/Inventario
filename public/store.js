@@ -168,6 +168,7 @@
           id: String(item.id || `llanta_${index + 1}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || `llanta_${index + 1}`,
           name: cleanText(item.name, 80),
           price: Number(item.price) > 0 ? Number(item.price) : 0,
+          stock: storedStock(item.stock),
         })).filter((item) => item.name).slice(0, 40),
       };
     });
@@ -210,7 +211,7 @@
             let id = String(item?.id || '').trim();
             if (!/^[a-z0-9_-]{1,40}$/i.test(id) || seen.has(id)) id = `llanta_${index + 1}_${hex(crypto.getRandomValues(new Uint8Array(3)))}`;
             seen.add(id);
-            return { id, name, price: cleanNumber(item?.price || 0, { min: 0, label: `El precio de ${name}` }) };
+            return { id, name, price: cleanNumber(item?.price || 0, { min: 0, label: `El precio de ${name}` }), stock: storedStock(item?.stock) };
           }).filter(Boolean),
         };
       }),
@@ -223,6 +224,11 @@
     const catalog = normalizeCatalog(db.settings.catalog);
     const section = catalog.sections.find((item) => item.id === 'venta_llanta');
     section.items = nextItems;
+    section.items.forEach((item) => {
+      if (item.stock === null || item.stock === undefined) return;
+      const product = productNamed(item.name);
+      if (product) product.stock = item.stock;
+    });
     db.settings.catalog = catalog;
   }
 
@@ -473,7 +479,7 @@
         sheetUrl: '',
       },
       products: db.products,
-      employees: isManager ? employees : employees.filter((item) => item.id === user.id),
+      employees,
       shifts: db.shifts.filter((item) => isManager || item.employeeId === user.id),
       sales: db.sales.filter((item) => isManager || item.employeeId === user.id),
       payments: db.payments.filter((item) => isManager || item.employeeId === user.id),
@@ -572,6 +578,85 @@
     return method === 'yape' ? 'yappy' : method;
   }
 
+  function storedStock(value) {
+    if (value === undefined || value === null || value === '') return null;
+    const count = Math.floor(Number(value));
+    if (!Number.isFinite(count) || count < 0) return 0;
+    return Math.min(1000000, count);
+  }
+
+  function lineUnits(line) {
+    if (String(line?.sectionId || '') !== 'venta_llanta') return 1;
+    const count = Math.floor(Number(line?.qty ?? line?.quantity ?? 1));
+    if (!Number.isFinite(count) || count < 1 || count > 30) fail(400, 'La cantidad de llantas tiene que ser un entero de 1 a 30.');
+    return count;
+  }
+
+  function namesMatch(a, b) {
+    return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  }
+
+  function productNamed(name) {
+    return (db.products || []).find((product) => namesMatch(product.name, name)) || null;
+  }
+
+  function countedStock(item) {
+    if (!item) return null;
+    if (item.stock !== null && item.stock !== undefined) return Math.floor(Number(item.stock) || 0);
+    const product = productNamed(item.name);
+    if (!product) return null;
+    return Math.floor(Number(product.stock) || 0);
+  }
+
+  function writeTireStock(item, next) {
+    item.stock = next;
+    const product = productNamed(item.name);
+    if (product) product.stock = next;
+  }
+
+  function applyTireStock(catalog, resolved) {
+    const section = (catalog.sections || []).find((item) => item.id === 'venta_llanta');
+    const need = new Map();
+    resolved.forEach((line) => {
+      if (line.sectionId !== 'venta_llanta' || !line.itemId) return;
+      need.set(line.itemId, (need.get(line.itemId) || 0) + line.qty);
+    });
+    need.forEach((qty, id) => {
+      const item = (section?.items || []).find((entry) => entry.id === id);
+      if (!item) fail(400, 'Elige la llanta.');
+      const stock = countedStock(item);
+      if (stock === null) return;
+      if (stock < qty) fail(400, `No quedan suficientes ${item.name}. Hay ${stock}.`);
+    });
+    const counted = new Set();
+    need.forEach((qty, id) => {
+      const item = section.items.find((entry) => entry.id === id);
+      const stock = countedStock(item);
+      if (stock === null) return;
+      writeTireStock(item, stock - qty);
+      counted.add(id);
+    });
+    resolved.forEach((line) => {
+      if (line.sectionId === 'venta_llanta' && counted.has(line.itemId)) line.counted = true;
+    });
+  }
+
+  function restoreTireStock(sale) {
+    if (!sale || sale.voided) return;
+    const catalog = normalizeCatalog(db.settings.catalog);
+    const section = catalog.sections.find((item) => item.id === 'venta_llanta');
+    if (!section) return;
+    (sale.lines || []).forEach((line) => {
+      if (!line.counted || line.sectionId !== 'venta_llanta' || !line.itemId) return;
+      const item = section.items.find((entry) => entry.id === line.itemId);
+      if (!item) return;
+      const qty = Math.floor(Number(line.qty) || 0) || 1;
+      const stock = countedStock(item);
+      writeTireStock(item, Math.min(1000000, (stock || 0) + qty));
+    });
+    db.settings.catalog = catalog;
+  }
+
   function linePrice(catalog, line) {
     const sectionId = String(line?.sectionId || '');
     if (sectionId === 'otros') {
@@ -580,20 +665,23 @@
       const price = String(line.customPrice ?? '').trim() === ''
         ? 0
         : cleanNumber(line.customPrice, { min: 0, label: 'El valor del trabajo' });
-      return { sectionId, title: `Otros · ${description}`, price, rim: '', description };
+      return { sectionId, title: `Otros · ${description}`, price, rim: '', description, itemId: '', qty: 1 };
     }
     const section = (catalog.sections || []).find((item) => item.id === sectionId);
     if (!section) fail(400, 'Elige una sección.');
     if (section.kind === 'rims') {
       const rim = String(line.rim || '');
       const extraOption = (section.extras || []).find((item) => item.id === rim);
-      if (extraOption) return { sectionId, title: `${section.name} · ${extraOption.name}`, price: Number(extraOption.price) || 0, rim, description: '' };
-      if ((section.rims || []).includes(rim)) return { sectionId, title: `${section.name} · Rim ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '' };
+      if (extraOption) return { sectionId, title: `${section.name} · ${extraOption.name}`, price: Number(extraOption.price) || 0, rim, description: '', itemId: '', qty: 1 };
+      if ((section.rims || []).includes(rim)) return { sectionId, title: `${section.name} · Rim ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
       fail(400, 'Elige el Rim.');
     }
     const item = (section.items || []).find((entry) => entry.id === String(line.itemId || ''));
     if (!item) fail(400, 'Elige la llanta.');
-    return { sectionId, title: `Venta de llanta · ${item.name}`, price: Number(item.price) || 0, rim: '', description: '' };
+    const qty = lineUnits(line);
+    const unit = Number(item.price) || 0;
+    const title = qty > 1 ? `Venta de llanta · ${item.name} × ${qty}` : `Venta de llanta · ${item.name}`;
+    return { sectionId, title, price: roundMoney(unit * qty), rim: '', description: '', itemId: item.id, qty };
   }
 
   function sheetRows(sales) {
@@ -700,12 +788,12 @@
 
     if (method === 'PUT' && pathname === '/api/settings') {
       const user = requireUser();
-      if (user.role !== 'gerente') {
-        if (!Array.isArray(body.tires)) fail(403, 'No tienes permiso para esto.');
+      if (Array.isArray(body.tires)) {
         replaceTires(body.tires);
         await save();
         return payloadFor(user);
       }
+      if (user.role !== 'gerente') fail(403, 'No tienes permiso para esto.');
       if ('businessName' in body) db.settings.businessName = cleanText(body.businessName, 60) || 'Mi negocio';
       if ('currency' in body) {
         if (!CURRENCIES.has(body.currency)) fail(400, 'Esa moneda no está disponible.');
@@ -756,6 +844,13 @@
       }
       const previous = product.stock;
       product.stock = stock;
+      const tireCatalog = normalizeCatalog(db.settings.catalog);
+      const tireSection = tireCatalog.sections.find((item) => item.id === 'venta_llanta');
+      const tireItem = (tireSection?.items || []).find((item) => namesMatch(item.name, product.name));
+      if (tireItem) {
+        tireItem.stock = storedStock(stock);
+        db.settings.catalog = tireCatalog;
+      }
       if (body.updateNote) product.note = cleanText(body.note, 200);
       touchProduct(product, user);
       if (previous !== stock || body.updateNote) {
@@ -830,7 +925,7 @@
 
     if (method === 'POST' && pathname === '/api/sales') {
       const user = requireUser();
-      const employee = user.role === 'empleado' ? user : findEmployee(body.employeeId);
+      const employee = findEmployee(body.employeeId || (user.role === 'empleado' ? user.id : ''));
       if (employee.active === false) fail(400, 'Ese empleado está inactivo.');
       const carModel = cleanText(body.carModel, 80);
       if (!carModel) fail(400, 'Escribe el modelo del carro.');
@@ -875,12 +970,14 @@
         description = [description, bits.join(', ')].filter(Boolean).join('. ');
       }
       description = [description, discount ? `Descuento ${discount}` : '', tip ? `Propina ${tip}` : ''].filter(Boolean).join('. ');
+      applyTireStock(catalog, resolved);
+      db.settings.catalog = catalog;
       const sale = {
         id: uid('ven'),
         employeeId: employee.id,
         employeeName: employee.name,
         sectionId: resolved[0].sectionId,
-        lines: resolved.map((line) => ({ sectionId: line.sectionId, title: line.title, price: line.price, rim: line.rim })),
+        lines: resolved.map((line) => ({ sectionId: line.sectionId, title: line.title, price: line.price, rim: line.rim, itemId: line.itemId || '', qty: line.qty || 1, counted: Boolean(line.counted) })),
         serviceName,
         rim: resolved.map((line) => line.rim).filter((item) => /^\d+$/.test(item)).join(', '),
         extraPatches,
@@ -919,6 +1016,7 @@
       const sale = db.sales.find((item) => item.id === decodeURIComponent(deleteSale[1]));
       if (!sale) fail(404, 'No se encontró esa venta.');
       if (user.role !== 'gerente' && sale.employeeId !== user.id) fail(403, 'No tienes permiso para esto.');
+      restoreTireStock(sale);
       db.sales = db.sales.filter((item) => item.id !== sale.id);
       await save();
       return payloadFor(user);
@@ -930,6 +1028,7 @@
       const sale = db.sales.find((item) => item.id === decodeURIComponent(voidSale[1]));
       if (!sale || sale.voided) fail(404, 'No se encontró esa venta.');
       if (user.role !== 'gerente' && !(sale.employeeId === user.id && sale.date === today())) fail(403, 'Solo puedes anular una venta tuya del día.');
+      restoreTireStock(sale);
       sale.voided = true;
       await save();
       return payloadFor(user);

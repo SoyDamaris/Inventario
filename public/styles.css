@@ -501,7 +501,7 @@ table.sheet td.actions .btn { margin-right: 4px; }
 }
 .rim-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .price-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
-.tire-row { display: grid; grid-template-columns: 28px 1fr 120px auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tire-row { display: grid; grid-template-columns: 28px 1fr 110px 90px auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 
 @media (max-width: 1180px) {
   .login, .app { grid-template-columns: 1fr; }

@@ -284,7 +284,7 @@ function productGroups(products) {
 function allowedViews() {
   return state.user.role === 'gerente'
     ? [['inicio', 'Inicio', 'home'], ['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['equipo', 'Equipo y pagos', 'users'], ['cuentas', 'Cuentas', 'card']]
-    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['llantas', 'Llantas', 'box'], ['comisiones', 'Mis comisiones', 'coin']];
+    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['comisiones', 'Mis comisiones', 'coin']];
 }
 
 function currentView() {
@@ -559,6 +559,7 @@ function inventory() {
     <tbody>${rows}</tbody>
   </table></div>` : `<div class="empty">${state.products.length ? 'No hay productos con esa búsqueda o ese filtro.' : 'Todavía no hay productos. Agrega el primero.'}</div>`;
   return `${state.user.role === 'gerente' ? '' : employeeStrip()}
+    ${tireInventory()}
     <p class="lead">La tabla es la misma para el empleado y para el gerente: se agregan y se quitan filas desde aquí.</p>
     <div class="toolbar">
       <div class="chips">${chips}</div>
@@ -771,6 +772,32 @@ function quoteSelection(draft) {
   return finish(item ? `Venta de llanta · ${item.name}` : section.name, Number(item?.price) || 0);
 }
 
+function lineQty(line) {
+  if (!line || line.sectionId !== 'venta_llanta') return 1;
+  const text = String(line.qty ?? '1').trim();
+  if (!/^\d+$/.test(text)) return null;
+  const count = Number(text);
+  return count >= 1 && count <= 30 ? count : null;
+}
+
+function tireById(itemId) {
+  const section = (savedCatalog().sections || []).find((item) => item.id === 'venta_llanta');
+  return (section?.items || []).find((item) => item.id === itemId) || null;
+}
+
+function productNamed(name) {
+  const key = String(name || '').trim().toLowerCase();
+  return state.products.find((product) => String(product.name || '').trim().toLowerCase() === key) || null;
+}
+
+function tireAvailable(tire) {
+  if (!tire) return null;
+  if (tire.stock !== null && tire.stock !== undefined && tire.stock !== '') return Math.floor(Number(tire.stock) || 0);
+  const product = productNamed(tire.name);
+  if (!product) return null;
+  return Math.floor(Number(product.stock) || 0);
+}
+
 function quoteLine(line) {
   if (!line) return { title: 'Servicio', base: 0 };
   if (line.sectionId === 'otros') {
@@ -779,7 +806,11 @@ function quoteLine(line) {
     return { title: text ? `Otros · ${text}` : 'Otros', base };
   }
   const quote = quoteSelection({ sectionId: line.sectionId, rim: line.rim, itemId: line.itemId, extraPatches: '0', extraValves: '0' });
-  return { title: quote.title, base: quote.base };
+  const count = lineQty(line);
+  const units = count || 1;
+  const base = roundMoney((Number(quote.base) || 0) * units);
+  const title = line.sectionId === 'venta_llanta' && units > 1 ? `${quote.title} × ${units}` : quote.title;
+  return { title, base };
 }
 
 function quoteTicket(draft) {
@@ -845,15 +876,22 @@ function catalogFromAccountsForm() {
   const sections = (catalog().sections || []).map((section) => {
     if (section.kind === 'rims') {
       const prices = {};
-      (section.rims || []).forEach((rim) => { prices[rim] = data[`rim-${section.id}-${rim}`] || 0; });
+      (section.rims || []).forEach((rim) => {
+        const key = `rim-${section.id}-${rim}`;
+        prices[rim] = Object.prototype.hasOwnProperty.call(data, key) ? data[key] : (section.prices?.[rim] || 0);
+      });
       const extras = (section.extras || []).map((extra) => ({
         ...extra,
-        price: data[`extra-${section.id}-${extra.id}`] ?? extra.price,
+        price: Object.prototype.hasOwnProperty.call(data, `extra-${section.id}-${extra.id}`) ? data[`extra-${section.id}-${extra.id}`] : extra.price,
       }));
       return { ...section, prices, extras };
     }
-    if (section.kind === 'single') return { ...section, price: data[`single-${section.id}`] || 0 };
+    if (section.kind === 'single') {
+      const key = `single-${section.id}`;
+      return { ...section, price: Object.prototype.hasOwnProperty.call(data, key) ? (data[key] || 0) : (section.price || 0) };
+    }
     if (section.kind === 'list') {
+      if (!Object.prototype.hasOwnProperty.call(data, 'tireCount')) return section;
       const count = Number(data.tireCount) || 0;
       const items = [];
       for (let index = 0; index < count; index += 1) {
@@ -861,6 +899,7 @@ function catalogFromAccountsForm() {
           id: data[`tireId${index}`] || `llanta_${index + 1}`,
           name: data[`tireName${index}`] || '',
           price: data[`tirePrice${index}`] || 0,
+          stock: data[`tireStock${index}`] ?? '',
         });
       }
       return { ...section, items };
@@ -895,6 +934,7 @@ function tireFields() {
     <input type="hidden" name="tireId${index}" value="${esc(item.id)}">
     <input name="tireName${index}" maxlength="80" value="${esc(item.name || '')}" placeholder="Modelo de la llanta">
     <input name="tirePrice${index}" inputmode="decimal" value="${item.price ? esc(item.price) : ''}" placeholder="Precio">
+    <input name="tireStock${index}" inputmode="numeric" value="${tireAvailable(item) === null ? '' : esc(tireAvailable(item))}" placeholder="Cantidad">
     <button class="btn danger small" type="button" data-action="remove-tire" data-index="${index}">Quitar</button>
   </div>`).join('');
   return `${rows || '<p class="muted">Ninguna todavía. Agrega cada llanta con su precio.</p>'}
@@ -902,9 +942,20 @@ function tireFields() {
     <button class="btn ghost small" type="button" data-action="add-tire">Agregar llanta</button>`;
 }
 
+function tireInventory() {
+  return `<form data-action="save-settings">
+    <div class="sale-section">
+      <h3>Llantas</h3>
+      <p class="muted">Escribe el modelo, el precio y cuántas hay. El precio queda en Registro de ventas. Cuando se vende, se descuenta esa cantidad.</p>
+      ${tireFields()}
+      <button class="btn" type="submit">Guardar llantas</button>
+    </div>
+  </form>`;
+}
+
 function tirePage() {
   return `<form data-action="save-settings">
-    <p class="lead">Escribe el modelo y el precio de cada llanta. Puedes agregar varias. Quitar la borra enseguida. Guardar llantas la deja en este teléfono y en los demás.</p>
+    <p class="lead">Escribe el modelo, el precio y cuántas hay. Quitar la borra enseguida. Guardar llantas la deja en este teléfono y en los demás.</p>
     <div class="sale-section"><h3>Venta de llanta</h3>${tireFields()}</div>
     <button class="btn" type="submit">Guardar llantas</button>
   </form>`;
@@ -919,8 +970,10 @@ async function persistCatalogForm() {
     id: item.id,
     name: String(item.name || '').trim(),
     price: String(item.price ?? '').trim() === '' ? 0 : requireQty(item.price, 'El precio de la llanta'),
+    stock: stockFromField(item.stock),
   })).filter((item) => item.name);
-  if (state.user.role !== 'gerente') {
+  const tireOnly = !form?.querySelector('[name^="rim-"]');
+  if (state.user.role !== 'gerente' || tireOnly) {
     await api('/api/settings', { method: 'PUT', body: { tires: items } });
   } else {
     const sections = draft.sections.map((section) => {
@@ -940,6 +993,13 @@ async function persistCatalogForm() {
     await api('/api/settings', { method: 'PUT', body: { businessName: data.businessName, currency: data.currency, catalog: { sections } } });
   }
   await refresh();
+}
+
+function stockFromField(value) {
+  const text = String(value ?? '').trim();
+  if (text === '') return null;
+  if (!/^\d+$/.test(text)) throw new Error('La cantidad de llantas tiene que ser un número entero.');
+  return Number(text);
 }
 
 function optionalPrice(value, label) {
@@ -1091,9 +1151,11 @@ function salesSections(manager) {
       body = items.length
         ? `<div class="rim-grid">${items.map((item, index) => {
           const price = Number(item.price) || 0;
-          return `<button class="btn ghost" type="button" data-action="pick-option" data-section="${section.id}" data-item="${esc(item.id)}">${index + 1}. ${esc(item.name)} · ${priceLabel(price)}</button>`;
+          const available = tireAvailable(item);
+          const left = available === null ? 'sin conteo' : `${qty(available)} en existencia`;
+          return `<button class="btn ghost" type="button" data-action="pick-option" data-section="${section.id}" data-item="${esc(item.id)}">${index + 1}. ${esc(item.name)} · ${priceLabel(price)} · ${left}</button>`;
         }).join('')}</div>`
-        : `<p class="muted">${manager ? 'Agrega cada llanta en Cuentas, con su modelo y su precio.' : 'Agrega el modelo y el precio en Llantas.'}</p>`;
+        : `<p class="muted">Agrega el modelo, el precio y la cantidad en Inventario.</p>`;
     }
     const note = section.id === 'reparacion'
       ? `<p class="muted">Elige el Rim. La válvula de la lista se cobra aparte. Abajo puedes sumar parches y válvulas, a ${money(2)} cada uno.</p>`
@@ -1132,8 +1194,10 @@ function captureSaleFields() {
   (draft.lines || []).forEach((line, index) => {
     const price = document.getElementById(`line-price-${index}`);
     const desc = document.getElementById(`line-desc-${index}`);
+    const count = document.getElementById(`line-qty-${index}`);
     if (price) line.customPrice = price.value;
     if (desc) line.description = desc.value;
+    if (count) line.qty = count.value;
   });
   PAY_METHODS.forEach((method) => {
     const field = document.getElementById(`pay-${method}`);
@@ -1146,13 +1210,15 @@ function saleFloat() {
   const quote = quoteTicket(draft);
   const checks = PAY_METHODS.map((method) => `<label><input type="checkbox" data-action="pay-method" data-method="${method}" ${draft.methods.includes(method) ? 'checked' : ''}> ${METHOD_LABEL[method]}</label>`).join('');
   const amounts = draft.methods.map((method) => `<label class="field"><span>Monto en ${METHOD_LABEL[method]}</span><input id="pay-${method}" inputmode="decimal" value="${esc(draft.amounts[method] || '')}" required></label>`).join('');
-  const who = state.user.role === 'gerente'
-    ? `<label class="field"><span>Empleado</span><select id="sale-employee">${state.employees.filter((emp) => emp.active !== false).map((emp) => `<option value="${esc(emp.id)}" ${emp.id === draft.employeeId ? 'selected' : ''}>${esc(emp.name)} · ${payLabel(emp)}</option>`).join('')}</select></label>`
-    : '';
+  const people = state.employees.filter((emp) => emp.active !== false);
+  if (state.user.role === 'empleado' && !people.some((emp) => emp.id === state.user.id)) people.unshift(state.user);
+  const who = `<label class="field"><span>Empleado</span><select id="sale-employee">${people.map((emp) => `<option value="${esc(emp.id)}" ${emp.id === draft.employeeId ? 'selected' : ''}>${esc(emp.name)} · ${payLabel(emp)}</option>`).join('')}</select></label>`;
   const lines = (draft.lines || []).map((line, index) => {
     const quoted = quote.lines[index] || quoteLine(line);
     const otros = line.sectionId === 'otros';
+    const tire = line.sectionId === 'venta_llanta';
     return `<div class="ticket-line"><span>${esc(quoted.title)} · ${money(quoted.base)}</span><button class="btn ghost small" type="button" data-action="remove-line" data-index="${index}" ${draft.lines.length === 1 ? 'disabled' : ''}>Quitar</button></div>
+      ${tire ? `<label class="field"><span>Cantidad de llantas</span><input id="line-qty-${index}" inputmode="numeric" value="${esc(line.qty || '1')}"></label>` : ''}
       ${otros ? `<label class="field"><span>Descripción</span><textarea id="line-desc-${index}" maxlength="300">${esc(line.description || '')}</textarea></label><label class="field"><span>Valor</span><input id="line-price-${index}" inputmode="decimal" value="${esc(line.customPrice || '')}" placeholder="0"></label>` : ''}`;
   }).join('');
   const choices = serviceChoices().map((option) => `<option value="${esc(option.value)}">${esc(option.label)}</option>`).join('');
@@ -1476,13 +1542,21 @@ async function onClick(event) {
       if (sectionId !== 'otros') {
         const quote = quoteSelection({ sectionId, rim, itemId, extraPatches: '0' });
         if (!(quote.total > 0)) {
-          showToast(state.user?.role === 'empleado' ? 'Esa opción todavía no tiene precio. Si es una llanta, anótala en Llantas.' : 'Esa opción todavía no tiene precio. Anótala en Cuentas.', 'err');
+          showToast('Esa opción todavía no tiene precio. Si es una llanta, anótala en Inventario.', 'err');
+          return;
+        }
+      }
+      if (sectionId === 'venta_llanta') {
+        const tire = tireById(itemId);
+        const available = tireAvailable(tire);
+        if (available !== null && available < 1) {
+          showToast(`No quedan ${tire.name}. Hay 0.`, 'err');
           return;
         }
       }
       const first = state.employees.find((item) => item.active !== false);
       state.saleDraft = {
-        lines: [{ sectionId, rim, itemId, customPrice: '', description: '' }],
+        lines: [{ sectionId, rim, itemId, customPrice: '', description: '', qty: '1' }],
         extraPatches: '0',
         extraValves: '0',
         carModel: '',
@@ -1503,7 +1577,15 @@ async function onClick(event) {
       if (sectionId !== 'otros') {
         const quote = quoteSelection({ sectionId, rim, itemId, extraPatches: '0' });
         if (!(quote.total > 0)) {
-          showToast(state.user?.role === 'empleado' ? 'Esa opción todavía no tiene precio. Si es una llanta, anótala en Llantas.' : 'Esa opción todavía no tiene precio. Anótala en Cuentas.', 'err');
+          showToast('Esa opción todavía no tiene precio. Si es una llanta, anótala en Inventario.', 'err');
+          return;
+        }
+      }
+      if (sectionId === 'venta_llanta') {
+        const tire = tireById(itemId);
+        const available = tireAvailable(tire);
+        if (available !== null && available < 1) {
+          showToast(`No quedan ${tire.name}. Hay 0.`, 'err');
           return;
         }
       }
@@ -1511,7 +1593,7 @@ async function onClick(event) {
         showToast('En un mismo carro se pueden anotar hasta 8 servicios.', 'err');
         return;
       }
-      state.saleDraft.lines.push({ sectionId, rim: rim || '', itemId: itemId || '', customPrice: '', description: '' });
+      state.saleDraft.lines.push({ sectionId, rim: rim || '', itemId: itemId || '', customPrice: '', description: '', qty: '1' });
       render();
     } else if (action === 'remove-line') {
       captureSaleFields();
@@ -1533,7 +1615,7 @@ async function onClick(event) {
     } else if (action === 'add-tire') {
       const next = catalogFromAccountsForm();
       const tires = next.sections.find((section) => section.id === 'venta_llanta');
-      if (tires) tires.items.push({ id: `llanta_${Date.now().toString(36)}`, name: '', price: '' });
+      if (tires) tires.items.push({ id: `llanta_${Date.now().toString(36)}`, name: '', price: '', stock: '' });
       state.catalogDraft = next;
       render();
     } else if (action === 'remove-tire') {
@@ -1673,6 +1755,18 @@ async function onSubmit(event) {
       draft.lines.forEach((line) => {
         if (line.sectionId === 'otros' && !String(line.description || '').trim()) throw new Error('Describe lo que se vendió.');
         if (line.sectionId !== 'otros' && !(quoteLine(line).base > 0)) throw new Error('Esa opción todavía no tiene precio.');
+        if (line.sectionId === 'venta_llanta' && lineQty(line) === null) throw new Error('La cantidad de llantas tiene que ser un entero de 1 a 30.');
+      });
+      const needed = new Map();
+      draft.lines.forEach((line) => {
+        if (line.sectionId !== 'venta_llanta' || !line.itemId) return;
+        needed.set(line.itemId, (needed.get(line.itemId) || 0) + lineQty(line));
+      });
+      needed.forEach((count, itemId) => {
+        const tire = tireById(itemId);
+        const stock = tireAvailable(tire);
+        if (stock === null) return;
+        if (stock < count) throw new Error(`No quedan suficientes ${tire.name}. Hay ${stock}.`);
       });
       const discountText = String(draft.discount || '').trim();
       const tipText = String(draft.tip || '').trim();
@@ -1699,6 +1793,7 @@ async function onSubmit(event) {
             itemId: line.itemId,
             customPrice: line.customPrice || '',
             description: line.description || '',
+            qty: line.sectionId === 'venta_llanta' ? lineQty(line) : 1,
           })),
           extraPatches: patches || 0,
           extraValves: valves || 0,
@@ -1707,7 +1802,7 @@ async function onSubmit(event) {
           discount,
           tip,
           payments,
-          employeeId: state.user.role === 'empleado' ? state.user.id : draft.employeeId,
+          employeeId: draft.employeeId || state.user.id,
         },
       });
       await refresh();
