@@ -748,7 +748,7 @@ function nightPage() {
         <button class="btn" type="submit">Guardar noche</button>
       </form>
       <form class="sale-section" data-action="save-absent-pay">
-        <label class="field"><span>Si no va, se le pagan</span><input name="nightAbsentPay" inputmode="decimal" value="${esc(absentPay())}" required></label>
+        <label class="field"><span>Si no va, me paga</span><input name="nightAbsentPay" inputmode="decimal" value="${esc(absentPay())}" required></label>
         <p class="muted">Ese monto queda listo cuando el de la noche no va. Casi siempre son 20 dólares, y aquí lo cambias.</p>
         <button class="btn" type="submit">Guardar monto</button>
       </form>`
