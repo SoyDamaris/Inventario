@@ -22,6 +22,7 @@ const state = {
   products: [],
   employees: [],
   shifts: [],
+  nightDuties: [],
   sales: [],
   payments: [],
   movements: [],
@@ -203,6 +204,7 @@ function sumEmployee(emp, day) {
   const paid = roundMoney(payments.reduce((total, item) => total + Number(item.amount), 0));
   const tips = roundMoney(sales.reduce((total, item) => total + (Number(item.tip) || 0), 0));
   const tires = roundMoney(sales.reduce((total, item) => total + tireAmountOf(item), 0));
+  const cover = coverPayOf(emp.id, day);
   const mode = payModeOf(emp);
   let earned = 0;
   let commission = 0;
@@ -215,9 +217,9 @@ function sumEmployee(emp, day) {
     earned = commission;
   }
   const base = earned;
-  earned = roundMoney(earned + tips);
+  earned = roundMoney(earned + tips + cover);
   return {
-    salesTotal, commission, tips, tires, paid, earned, base, mode,
+    salesTotal, commission, tips, tires, cover, paid, earned, base, mode,
     owed: roundMoney(earned - paid),
     sales, allSales, payments,
   };
@@ -295,8 +297,8 @@ function productGroups(products) {
 
 function allowedViews() {
   return state.user.role === 'gerente'
-    ? [['inicio', 'Inicio', 'home'], ['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['equipo', 'Equipo y pagos', 'users'], ['cuentas', 'Cuentas', 'card']]
-    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['comisiones', 'Mis comisiones', 'coin']];
+    ? [['inicio', 'Inicio', 'home'], ['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['noche', 'Noche', 'clock'], ['equipo', 'Equipo y pagos', 'users'], ['cuentas', 'Cuentas', 'card']]
+    : [['inventario', 'Inventario', 'box'], ['ventas', 'Registro de ventas', 'receipt'], ['noche', 'Noche', 'clock'], ['comisiones', 'Mis comisiones', 'coin']];
 }
 
 function currentView() {
@@ -338,6 +340,7 @@ function apply(data) {
   state.products = data.products || [];
   state.employees = data.employees || [];
   state.shifts = data.shifts || [];
+  state.nightDuties = data.nightDuties || [];
   state.sales = data.sales || [];
   state.payments = data.payments || [];
   state.movements = data.movements || [];
@@ -349,6 +352,7 @@ function resetSession() {
   state.products = [];
   state.employees = [];
   state.shifts = [];
+  state.nightDuties = [];
   state.sales = [];
   state.payments = [];
   state.movements = [];
@@ -446,6 +450,7 @@ function content() {
   if (view === 'inicio') return homeManager();
   if (view === 'inventario') return inventory();
   if (view === 'ventas') return salesRegister();
+  if (view === 'noche') return nightPage();
   if (view === 'equipo') return team();
   if (view === 'cuentas') return accounts();
   if (view === 'llantas') return tirePage();
@@ -474,7 +479,7 @@ function homeManager() {
   const people = state.employees.length
     ? state.employees.map((emp) => {
       const day = sumEmployee(emp, todayISO());
-      const dayPay = payModeOf(emp) === 'salario' ? `Salario del día · ${money(emp.dailySalary || 0)}` : `${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`;
+      const dayPay = (payModeOf(emp) === 'salario' ? `Salario del día · ${money(emp.dailySalary || 0)}` : `${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`) + (day.cover > 0 ? ` · noche ${money(day.cover)}` : '');
       return `<button class="person" type="button" data-action="open-and-go" data-id="${esc(emp.id)}">
         <span class="avatar" style="background:${tint(emp.name)}">${esc(initials(emp.name))}</span>
         <span><strong>${esc(emp.name)}</strong><small>${dayPay}</small></span>
@@ -590,6 +595,7 @@ function employeeStrip() {
   return `<section class="strip">
     <div><span>${label}</span><strong>${money(day.base)}</strong></div>
     <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
+    ${day.cover > 0 ? `<div><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
     <div><span>Ventas de este día</span><strong>${money(day.salesTotal)}</strong></div>
   </section>`;
 }
@@ -642,6 +648,126 @@ function daySelect() {
   return `<input id="day" class="day" type="date" aria-label="Día" value="${esc(state.day)}">`;
 }
 
+function nightMark(employeeId, date) {
+  const duty = (state.nightDuties || []).find((item) => item.employeeId === employeeId && item.date === date);
+  if (!duty) return '';
+  const result = nightResult(duty);
+  return `<p class="quota-line"><span class="badge ${result.key}">${result.label}</span> ${nightDetail(result)}</p>`;
+}
+
+function absentPay() {
+  const amount = Number(state.settings?.nightAbsentPay);
+  return amount > 0 ? amount : 20;
+}
+
+function coverPayOf(employeeId, day) {
+  return roundMoney((state.nightDuties || []).filter((duty) => duty.coverEmployeeId === employeeId && (day === 'all' || duty.date === day) && nightResult(duty).label === 'No fue').reduce((sum, duty) => sum + Number(duty.coverAmount || 0), 0));
+}
+
+function coverNotice(employeeId, date) {
+  const duties = (state.nightDuties || []).filter((duty) => duty.coverEmployeeId === employeeId && duty.date === date && nightResult(duty).label === 'No fue');
+  return duties.map((duty) => `<article class="team-card quota miss">
+    <h3>Te corresponden ${money(duty.coverAmount)}</h3>
+    <p>${esc(duty.employeeName || 'El de la noche')} no fue esa noche.</p>
+  </article>`).join('');
+}
+
+function nightSalesOf(employeeId, date) {
+  return roundMoney(state.sales.filter((sale) => !sale.voided && sale.employeeId === employeeId && sale.date === date && sale.shift === 'noche').reduce((sum, sale) => sum + Number(sale.total || 0), 0));
+}
+
+function nightResult(duty) {
+  const sold = nightSalesOf(duty.employeeId, duty.date);
+  const quota = roundMoney(Number(duty.quota) || 0);
+  const left = roundMoney(Math.max(0, quota - sold));
+  if (quota > 0 && sold + 0.009 >= quota) return { key: 'met', sold, quota, left: 0, label: 'Llegó a la cuota' };
+  if (sold <= 0 && duty.date < todayISO()) return { key: 'miss', sold, quota, left, label: 'No fue' };
+  return { key: 'miss', sold, quota, left, label: 'No llegó a la cuota' };
+}
+
+function nightDetail(result) {
+  if (result.key === 'met') return `Vendió ${money(result.sold)} de ${money(result.quota)}.`;
+  if (result.sold <= 0 && result.label === 'No fue') return 'No registró ventas esa noche.';
+  if (result.sold <= 0) return `La cuota es ${money(result.quota)}. Aún van ${money(0)}.`;
+  return `Vendió ${money(result.sold)}. Le faltan ${money(result.left)}.`;
+}
+
+function nightCard(duty) {
+  const result = nightResult(duty);
+  const person = state.employees.find((item) => item.id === duty.employeeId);
+  const name = person?.name || duty.employeeName || 'Empleado';
+  const manager = state.user.role === 'gerente';
+  return `<article class="team-card quota ${result.key}">
+    <div class="team-head">
+      <div>
+        <h3>${esc(name)}</h3>
+        <p>Cuota ${money(result.quota)} · Noche del ${esc(formatDate(duty.date))}</p>
+      </div>
+      <span class="badge ${result.key}">${result.label}</span>
+    </div>
+    <p class="quota-detail">${nightDetail(result)}</p>
+    ${duty.note ? `<p class="muted">${esc(duty.note)}</p>` : ''}
+    ${result.label === 'No fue' && duty.coverEmployeeId ? `<p class="quota-detail">Se le pagan ${money(duty.coverAmount)} a ${esc(state.employees.find((item) => item.id === duty.coverEmployeeId)?.name || duty.coverEmployeeName || 'un trabajador del día')}.</p>` : ''}
+    ${result.label === 'No fue' && manager ? coverForm(duty) : ''}
+    ${manager ? `<form class="quota-edit" data-action="save-night-quota" data-id="${esc(duty.id)}">
+      <label class="field"><span>Cambiar cuota</span><input name="quota" inputmode="decimal" value="${esc(duty.quota)}" required></label>
+      <div class="inline-actions">
+        <button class="btn small" type="submit">Guardar cuota</button>
+        <button class="btn danger small" type="button" data-action="delete-night" data-id="${esc(duty.id)}">Quitar</button>
+      </div>
+    </form>` : ''}
+  </article>`;
+}
+
+function coverForm(duty) {
+  const people = state.employees.filter((item) => item.active !== false && item.id !== duty.employeeId);
+  const options = [`<option value="">Nadie</option>`].concat(people.map((emp) => `<option value="${esc(emp.id)}" ${emp.id === duty.coverEmployeeId ? 'selected' : ''}>${esc(emp.name)}</option>`)).join('');
+  const amount = Number(duty.coverAmount) > 0 ? duty.coverAmount : absentPay();
+  return `<form class="quota-edit" data-action="save-night-cover" data-id="${esc(duty.id)}">
+    <p class="muted">No fue. Elige a quién del día se le paga.</p>
+    <div class="split">
+      <label class="field"><span>Trabajador del día</span><select name="coverEmployeeId">${options}</select></label>
+      <label class="field"><span>Monto</span><input name="coverAmount" inputmode="decimal" value="${esc(amount)}"></label>
+    </div>
+    <button class="btn small" type="submit">Guardar pago</button>
+  </form>`;
+}
+
+function nightPage() {
+  const manager = state.user.role === 'gerente';
+  const duties = (state.nightDuties || []).filter((item) => item.date === state.day && (manager || item.employeeId === state.user.id)).sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'es'));
+  const people = state.employees.filter((item) => item.active !== false);
+  const options = people.map((emp) => `<option value="${esc(emp.id)}">${esc(emp.name)}</option>`).join('');
+  const mine = duties.find((item) => item.employeeId === state.user.id) || (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
+  const form = manager
+    ? `<form class="sale-section" data-action="save-night">
+        <div class="split">
+          <label class="field"><span>Quién trabaja</span><select name="employeeId" required>${options}</select></label>
+          <label class="field"><span>Cuota de la noche</span><input name="quota" inputmode="decimal" placeholder="25" required></label>
+        </div>
+        <button class="btn" type="submit">Guardar noche</button>
+      </form>
+      <form class="sale-section" data-action="save-absent-pay">
+        <label class="field"><span>Si no va, se le pagan</span><input name="nightAbsentPay" inputmode="decimal" value="${esc(absentPay())}" required></label>
+        <p class="muted">Ese monto queda listo cuando el de la noche no va. Casi siempre son 20 dólares, y aquí lo cambias.</p>
+        <button class="btn" type="submit">Guardar monto</button>
+      </form>`
+    : `<form class="sale-section" data-action="save-night-profile">
+        <p class="muted">Tu nombre y un dato de esta noche. La cuota la pone el gerente.</p>
+        <label class="field"><span>Tu nombre</span><input name="name" maxlength="60" value="${esc(state.user.name)}" required></label>
+        <label class="field"><span>Tu dato</span><input name="note" maxlength="200" value="${esc(mine?.note || '')}" placeholder="Teléfono o una nota" ${mine ? '' : 'disabled'}></label>
+        ${mine ? `<input type="hidden" name="dutyId" value="${esc(mine.id)}">` : '<p class="muted">Cuando el gerente anote tu noche, aquí guardas el dato.</p>'}
+        <button class="btn" type="submit">Guardar mis datos</button>
+      </form>`;
+  const list = duties.length ? duties.map(nightCard).join('') : '<div class="empty">Esta noche no hay nadie anotado.</div>';
+  const mineCover = manager ? '' : coverNotice(state.user.id, state.day);
+  return `<p class="lead">${manager ? 'Elige el día, quién trabaja y a cuánto tiene que llegar. Si cambia la cuota, la vuelves a guardar.' : 'Aquí ves si llegaste a la cuota de la noche. Tus ventas con el turno Noche son las que cuentan.'}</p>
+    <div class="section-head"><h2>${esc(dayName(state.day))}</h2>${daySelect()}</div>
+    ${form}
+    ${mineCover}
+    ${list}`;
+}
+
 function team() {
   return `<p class="lead">Ventas y pago del día. El pago se lleva por fuera del inventario.</p>
     <div class="section-head"><h2>${esc(dayName(state.day))}</h2>${daySelect()}</div>
@@ -664,6 +790,8 @@ function employeeCard(emp) {
       <div><span>${payName}</span><strong>${money(day.base)}</strong></div>
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
       ${day.tires > 0 ? `<div><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
+      ${day.cover > 0 ? `<div><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
+      ${nightMark(emp.id, state.day)}
     </div>
     <div class="inline-actions" style="margin-top:12px">
       <button class="btn ghost small" type="button" data-action="toggle-employee" data-id="${esc(emp.id)}">${open ? 'Ocultar detalle' : 'Ver detalle'}</button>
@@ -722,10 +850,13 @@ function commissionsPage() {
   const lead = payModeOf(state.user) === 'salario'
     ? `Tu salario es ${money(state.user.dailySalary || 0)} por día.`
     : `Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`;
-  return `<p class="lead">${lead}</p>
+  const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
+  return `${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
+    <p class="lead">${lead}</p>
     <div class="stats">
       <div class="stat accent"><span>${day.mode === 'salario' ? 'Salario del día' : 'Porcentaje del día'}</span><strong>${money(day.base)}</strong></div>
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
+      ${day.cover > 0 ? `<div class="stat"><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
       <div class="stat"><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       ${day.tires > 0 ? `<div class="stat"><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
     </div>
@@ -1545,6 +1676,11 @@ async function onClick(event) {
       await api(`/api/products/${el.dataset.id}/stock`, { method: 'PUT', body });
       await refresh();
       showToast(action === 'agotado' ? 'Marcado como agotado.' : 'Existencia actualizada.');
+    } else if (action === 'delete-night') {
+      if (!confirm('¿Quitar a esta persona de la noche?')) return;
+      await api(`/api/night-duties/${el.dataset.id}`, { method: 'DELETE' });
+      await refresh();
+      showToast('Noche quitada.');
     } else if (action === 'delete-shift') {
       if (!confirm('¿Quitar estas horas?')) return;
       await api(`/api/shifts/${el.dataset.id}`, { method: 'DELETE' });
@@ -1821,6 +1957,49 @@ async function onSubmit(event) {
       });
       await refresh();
       showToast('Venta registrada.');
+      return;
+    }
+    if (action === 'save-night') {
+      await api('/api/night-duties', {
+        method: 'POST',
+        body: {
+          employeeId: data.employeeId,
+          date: state.day,
+          quota: requireQty(data.quota, 'La cuota'),
+        },
+      });
+      await refresh();
+      showToast('Noche guardada.');
+      return;
+    }
+    if (action === 'save-night-quota') {
+      await api(`/api/night-duties/${form.dataset.id}`, {
+        method: 'PUT',
+        body: { quota: requireQty(data.quota, 'La cuota') },
+      });
+      await refresh();
+      showToast('Cuota actualizada.');
+      return;
+    }
+    if (action === 'save-absent-pay') {
+      await api('/api/settings', { method: 'PUT', body: { nightAbsentPay: requireQty(data.nightAbsentPay, 'El monto') } });
+      await refresh();
+      showToast('Monto guardado.');
+      return;
+    }
+    if (action === 'save-night-cover') {
+      const body = { coverEmployeeId: data.coverEmployeeId || '' };
+      if (body.coverEmployeeId) body.coverAmount = requireQty(data.coverAmount, 'El monto');
+      await api(`/api/night-duties/${form.dataset.id}`, { method: 'PUT', body });
+      await refresh();
+      showToast(body.coverEmployeeId ? 'Pago guardado.' : 'Pago quitado.');
+      return;
+    }
+    if (action === 'save-night-profile') {
+      await api('/api/me', { method: 'PUT', body: { name: data.name, username: state.user.username } });
+      if (data.dutyId) await api(`/api/night-duties/${data.dutyId}`, { method: 'PUT', body: { note: data.note || '' } });
+      await refresh();
+      showToast('Datos guardados.');
       return;
     }
     if (action === 'save-shift') {

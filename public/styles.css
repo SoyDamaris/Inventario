@@ -287,6 +287,14 @@ input.stock-input {
 .badge.bajo { background: #f3f1f1; color: var(--black); }
 .badge.agotado { background: var(--red); color: #ffffff; }
 .badge.off { background: #f3f1f1; color: var(--muted); }
+.badge.met { background: #e5f6ea; color: #1f7a3a; }
+.badge.miss { background: #f8e8e8; color: var(--red); }
+.quota.met { box-shadow: inset 4px 0 0 #1f7a3a; }
+.quota.miss { box-shadow: inset 4px 0 0 var(--red); }
+.quota-detail { margin: 10px 0 0; }
+.quota-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0 0; }
+.quota-edit { margin-top: 12px; }
+.team-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 
 .people, .alerts { display: grid; gap: 8px; }
 .person, .alert {

@@ -242,6 +242,7 @@
       users: [gerente, ana, luis],
       products: [],
       shifts: [],
+      nightDuties: [],
       sales: [],
       payments: [],
       movements: [],
@@ -284,7 +285,7 @@
       const next = String(user.passwordHash || '');
       if (next.startsWith('pbkdf2:') && !String(found.passwordHash || '').startsWith('pbkdf2:')) found.passwordHash = user.passwordHash;
     });
-    ['products', 'sales', 'payments', 'shifts'].forEach((key) => {
+    ['products', 'sales', 'payments', 'shifts', 'nightDuties'].forEach((key) => {
       base[key] ||= [];
       const ids = new Set(base[key].map((item) => item && item.id));
       (extra[key] || []).forEach((item) => {
@@ -321,6 +322,8 @@
     }
     data.products ||= [];
     data.shifts ||= [];
+    if (!(Number(data.settings.nightAbsentPay) > 0)) data.settings.nightAbsentPay = 20;
+    data.nightDuties ||= [];
     data.sales ||= [];
     data.payments ||= [];
     data.movements ||= [];
@@ -476,11 +479,13 @@
         commissionRate: 30,
         services: db.settings.services || [],
         catalog: db.settings.catalog,
+        nightAbsentPay: Number(db.settings.nightAbsentPay) > 0 ? Number(db.settings.nightAbsentPay) : 20,
         sheetUrl: '',
       },
       products: db.products,
       employees,
       shifts: db.shifts.filter((item) => isManager || item.employeeId === user.id),
+      nightDuties: (db.nightDuties || []).filter((item) => isManager || item.employeeId === user.id || item.coverEmployeeId === user.id),
       sales: db.sales.filter((item) => isManager || item.employeeId === user.id),
       payments: db.payments.filter((item) => isManager || item.employeeId === user.id),
       movements: db.movements.filter((item) => isManager || item.userId === user.id).slice(-80).reverse(),
@@ -500,6 +505,28 @@
     if (!user) fail(401, 'Inicia sesión para continuar.');
     if (role && user.role !== role) fail(403, 'No tienes permiso para esto.');
     return user;
+  }
+
+  function nightSold(employeeId, date) {
+    return roundMoney((db.sales || []).filter((sale) => !sale.voided && sale.employeeId === employeeId && sale.date === date && sale.shift === 'noche').reduce((sum, sale) => sum + Number(sale.total || 0), 0));
+  }
+
+  function applyNightCover(duty, body) {
+    const chosen = cleanText(body.coverEmployeeId, 40);
+    if (!chosen) {
+      duty.coverEmployeeId = '';
+      duty.coverEmployeeName = '';
+      duty.coverAmount = 0;
+      return;
+    }
+    if (!(nightSold(duty.employeeId, duty.date) <= 0 && duty.date < today())) fail(400, 'Ese pago se anota cuando la persona no fue.');
+    const cover = findEmployee(chosen);
+    if (cover.id === duty.employeeId) fail(400, 'Elige a otra persona, del día.');
+    if (cover.active === false) fail(400, 'Ese empleado está inactivo.');
+    const fallback = Number(db.settings.nightAbsentPay) > 0 ? Number(db.settings.nightAbsentPay) : 20;
+    duty.coverEmployeeId = cover.id;
+    duty.coverEmployeeName = cover.name;
+    duty.coverAmount = cleanNumber(body.coverAmount === undefined || body.coverAmount === '' ? fallback : body.coverAmount, { min: 0.01, label: 'El monto' });
   }
 
   function findEmployee(id) {
@@ -805,6 +832,7 @@
       }
       if ('demo' in body) db.settings.demo = Boolean(body.demo);
       if (body.catalog) db.settings.catalog = catalogFromBody(body.catalog);
+      if ('nightAbsentPay' in body) db.settings.nightAbsentPay = cleanNumber(body.nightAbsentPay, { min: 0.01, label: 'El monto' });
       await save();
       return payloadFor(user);
     }
@@ -1066,6 +1094,55 @@
       db.payments = db.payments.filter((item) => item.id !== id);
       await save();
       return payloadFor(requireUser('gerente'));
+    }
+
+    if (method === 'POST' && pathname === '/api/night-duties') {
+      requireUser('gerente');
+      const employee = findEmployee(body.employeeId);
+      const date = cleanDate(body.date || today());
+      const quota = cleanNumber(body.quota, { min: 0.01, label: 'La cuota' });
+      db.nightDuties ||= [];
+      let duty = db.nightDuties.find((item) => item.employeeId === employee.id && item.date === date);
+      if (duty) {
+        duty.quota = quota;
+        duty.employeeName = employee.name;
+      } else {
+        db.nightDuties.push({
+          id: uid('noc'),
+          employeeId: employee.id,
+          employeeName: employee.name,
+          date,
+          quota,
+          note: cleanText(body.note, 200),
+          createdAt: new Date().toISOString(),
+        });
+      }
+      await save();
+      return payloadFor(requireUser('gerente'));
+    }
+
+    const nightDuty = pathname.match(/^\/api\/night-duties\/([^/]+)$/);
+    if (nightDuty && (method === 'PUT' || method === 'DELETE')) {
+      const user = requireUser();
+      db.nightDuties ||= [];
+      const duty = db.nightDuties.find((item) => item.id === decodeURIComponent(nightDuty[1]));
+      if (!duty) fail(404, 'No se encontró esa noche.');
+      if (method === 'DELETE') {
+        if (user.role !== 'gerente') fail(403, 'No tienes permiso para esto.');
+        db.nightDuties = db.nightDuties.filter((item) => item.id !== duty.id);
+      } else if (user.role === 'gerente') {
+        if (body.quota !== undefined && body.quota !== '') duty.quota = cleanNumber(body.quota, { min: 0.01, label: 'La cuota' });
+        if ('note' in body) duty.note = cleanText(body.note, 200);
+        if ('coverEmployeeId' in body) applyNightCover(duty, body);
+        const employee = db.users.find((item) => item.id === duty.employeeId);
+        if (employee) duty.employeeName = employee.name;
+      } else if (duty.employeeId === user.id) {
+        duty.note = cleanText(body.note, 200);
+      } else {
+        fail(403, 'No tienes permiso para esto.');
+      }
+      await save();
+      return payloadFor(user);
     }
 
     fail(404, 'No se encontró lo que buscabas.');
