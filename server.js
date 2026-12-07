@@ -149,13 +149,38 @@ function cleanImage(image) {
   return image;
 }
 
+function isOn(value) {
+  return value === true || value === 'true' || value === 'on' || value === 1 || value === '1';
+}
+
+function payChoices(user) {
+  if (user && (user.payPercent === true || user.payPercent === false || user.paySalary === true || user.paySalary === false || user.payAbsent === true)) {
+    return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true };
+  }
+  return {
+    payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente'),
+    paySalary: Boolean(user && user.payMode === 'salario'),
+    payAbsent: false,
+  };
+}
+
+function earnsPercent(employee) {
+  return payChoices(employee).payPercent;
+}
+
 function publicUser(user) {
+  const choices = payChoices(user);
+  const payMode = choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
   return {
     id: user.id,
     name: user.name,
     username: user.username,
     role: user.role,
-    payMode: user.payMode === 'salario' ? 'salario' : 'porcentaje',
+    payMode,
+    payPercent: choices.payPercent,
+    paySalary: choices.paySalary,
+    payAbsent: choices.payAbsent,
+    absentPay: Number(user.absentPay) || 0,
     dailySalary: user.dailySalary || 0,
     commissionPercent: user.commissionPercent || 0,
     hourlyRate: user.hourlyRate || 0,
@@ -1323,6 +1348,10 @@ async function handleApi(req, res, pathname) {
     employee.commissionPercent = next.commissionPercent;
     employee.hourlyRate = next.hourlyRate;
     employee.payMode = next.payMode;
+    employee.payPercent = next.payPercent;
+    employee.paySalary = next.paySalary;
+    employee.payAbsent = next.payAbsent;
+    employee.absentPay = next.absentPay;
     employee.dailySalary = next.dailySalary;
     employee.active = next.active;
     if (next.passwordHash) employee.passwordHash = next.passwordHash;
@@ -1455,7 +1484,7 @@ async function handleApi(req, res, pathname) {
       throw httpError(400, 'Los montos deben sumar el precio del servicio, ya con el descuento.');
     }
     const total = charged;
-    const payMode = employee.payMode === 'salario' ? 'salario' : 'porcentaje';
+    const payMode = earnsPercent(employee) ? 'porcentaje' : 'salario';
     const percent = payMode === 'salario' ? 0 : Number(employee.commissionPercent) || 0;
     const tireAmount = tireMerchandise(resolved);
     const commissionBase = payMode === 'salario' ? 0 : roundMoney(Math.max(0, total - tireAmount));
@@ -1608,17 +1637,30 @@ function employeeFromBody(body, { creating, current }) {
   if (password && (password.length < 4 || password.length > 72)) {
     throw httpError(400, 'La contraseña debe tener al menos 4 caracteres.');
   }
-  const payMode = body.payMode === 'salario' ? 'salario' : 'porcentaje';
-  const dailySalary = payMode === 'salario'
+  const payPercent = isOn(body.payPercent);
+  const paySalary = isOn(body.paySalary);
+  const payAbsent = isOn(body.payAbsent);
+  const chosen = [payPercent, paySalary, payAbsent].filter(Boolean).length;
+  if (chosen < 1) throw httpError(400, 'Elige al menos una forma de pago.');
+  if (chosen > 2) throw httpError(400, 'Elige como máximo dos.');
+  const dailySalary = paySalary
     ? cleanNumber(body.dailySalary, { min: 0.01, max: 100000000, label: 'El salario del día' })
     : 0;
-  const commissionPercent = payMode === 'porcentaje'
+  const commissionPercent = payPercent
     ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
     : 0;
+  const absentPay = payAbsent
+    ? cleanNumber(body.absentPay, { min: 0.01, max: 100000000, label: 'El monto' })
+    : 0;
+  const payMode = payPercent ? 'porcentaje' : paySalary ? 'salario' : 'ausente';
   return {
     name,
     username: cleanUsername(body.username),
     payMode,
+    payPercent,
+    paySalary,
+    payAbsent,
+    absentPay,
     dailySalary,
     commissionPercent,
     hourlyRate: 0,
