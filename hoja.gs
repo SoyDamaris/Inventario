@@ -9,6 +9,9 @@ function doPost(e) {
   if (data.action === 'load' || data.action === 'save') {
     return ContentService.createTextOutput(JSON.stringify(shopDb_(data))).setMimeType(ContentService.MimeType.JSON);
   }
+  if (data.action === 'resumen') {
+    return ContentService.createTextOutput(JSON.stringify(resumenLibro_())).setMimeType(ContentService.MimeType.JSON);
+  }
   var removed = quitarPruebas_();
   var folder = folderByName_();
   var touched = {};
@@ -195,11 +198,11 @@ function headerRow_(sheet) {
 function ensureLayout_(sheet) {
   var header = headerRow_(sheet);
   if (!header) {
-    sheet.getRange(6, 1, 1, HEADERS.length).setValues([HEADERS]);
-    header = 6;
-  } else if (header < 6) {
-    sheet.insertRowsBefore(1, 6 - header);
-    header = 6;
+    sheet.getRange(7, 1, 1, HEADERS.length).setValues([HEADERS]);
+    header = 7;
+  } else if (header < 7) {
+    sheet.insertRowsBefore(1, 7 - header);
+    header = 7;
   }
   sheet.getRange(header, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold').setBackground('#ab2125').setFontColor('#ffffff');
   sheet.hideColumns(1);
@@ -215,12 +218,29 @@ function pagosDe_(text) {
   var box = { yappy: 0, efectivo: 0 };
   var source = String(text || '');
   var match;
-  var pattern = /(Yappy|Efectivo)\s+([0-9]+(?:[.,][0-9]+)?)/gi;
+  var pattern = /(Yappy|Yape|Efectivo)\s+([0-9]+(?:[.,][0-9]+)?)/gi;
   while ((match = pattern.exec(source))) {
-    var key = String(match[1]).toLowerCase() === 'yappy' ? 'yappy' : 'efectivo';
+    var word = String(match[1]).toLowerCase();
+    var key = word === 'efectivo' ? 'efectivo' : 'yappy';
     box[key] += round2_(String(match[2]).replace(',', '.'));
   }
   return box;
+}
+
+function resumenLibro_() {
+  var folder = folderByName_();
+  var files = folder.getFilesByName('Ventas 2026');
+  if (!files.hasNext()) return { ok: false, error: 'sin hoja' };
+  var book = SpreadsheetApp.open(files.next());
+  var names = [];
+  MONTHS.forEach(function(name) {
+    var sheet = book.getSheetByName(name);
+    if (!sheet) return;
+    resumenPagos_(sheet);
+    names.push(name);
+  });
+  SpreadsheetApp.flush();
+  return { ok: true, sheets: names };
 }
 
 function resumenPagos_(sheet) {
@@ -254,26 +274,42 @@ function resumenPagos_(sheet) {
     });
   }
   if (!day) day = now.getMonth() === monthIndex ? now.getDate() : 1;
-  sheet.getRange('B1:G4').breakApart();
+  var line = SpreadsheetApp.BorderStyle.SOLID;
+  if (header > 1) {
+    sheet.getRange(1, 1, header - 1, 26).breakApart().clearFormat().clearContent().setBackground('#ffffff');
+  }
+  sheet.getRange('B1:G5').breakApart();
   sheet.getRange('B1:G1').merge().setValue('Pagos de ' + sheet.getName()).setBackground('#0F0D0E').setFontColor('#ffffff').setFontWeight('bold').setFontSize(16).setHorizontalAlignment('left').setVerticalAlignment('middle');
-  sheet.getRange('B2').setValue('Yappy de este día');
-  sheet.getRange('C2').setValue(round2_(yappyDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
-  sheet.getRange('E2').setValue('Yappy de todo el mes');
-  sheet.getRange('F2').setValue(round2_(yappyMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
-  sheet.getRange('B3').setValue('Efectivo de este día');
-  sheet.getRange('C3').setValue(round2_(cashDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
-  sheet.getRange('E3').setValue('Efectivo de todo el mes');
-  sheet.getRange('F3').setValue(round2_(cashMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
-  sheet.getRange('B4').setValue('Día ' + day + ' de ' + sheet.getName()).setFontColor('#6b6566');
-  sheet.getRange('B2:C3').setBackground('#fff7f7').setFontColor('#0F0D0E');
-  sheet.getRange('E2:F3').setBackground('#f6f3f3').setFontColor('#0F0D0E');
-  sheet.getRange('B2:B3').setFontColor('#6b6566');
-  sheet.getRange('E2:E3').setFontColor('#6b6566');
-  sheet.setRowHeight(1, 36);
-  sheet.setColumnWidth(2, 200);
-  sheet.setColumnWidth(3, 120);
-  sheet.setColumnWidth(5, 210);
-  sheet.setColumnWidth(6, 120);
+  sheet.getRange('B2').setValue('Yappy').setBackground('#fff7f7').setFontColor('#AB2125').setFontWeight('bold').setFontSize(16);
+  sheet.getRange('E2').setValue('Efectivo').setBackground('#ffffff').setFontColor('#0F0D0E').setFontWeight('bold').setFontSize(16);
+  sheet.getRange('B3').setValue('Este día').setFontColor('#6b6566');
+  sheet.getRange('C3').setValue(round2_(yappyDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
+  sheet.getRange('B4').setValue('Todo el mes').setFontColor('#6b6566');
+  sheet.getRange('C4').setValue(round2_(yappyMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
+  sheet.getRange('E3').setValue('Este día').setFontColor('#6b6566');
+  sheet.getRange('F3').setValue(round2_(cashDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
+  sheet.getRange('E4').setValue('Todo el mes').setFontColor('#6b6566');
+  sheet.getRange('F4').setValue(round2_(cashMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
+  sheet.getRange('B2:C4').setBackground('#fff7f7').setBorder(true, true, true, true, true, true, '#f0c2c4', line);
+  sheet.getRange('E2:F4').setBackground('#ffffff').setBorder(true, true, true, true, true, true, '#e4dfdf', line);
+  sheet.getRange('B2').setFontColor('#AB2125').setFontWeight('bold').setFontSize(16);
+  sheet.getRange('E2').setFontColor('#0F0D0E').setFontWeight('bold').setFontSize(16);
+  sheet.getRange('B5').setValue('Día ' + day + ' de ' + sheet.getName()).setFontColor('#6b6566').setFontStyle('italic');
+  sheet.setRowHeight(1, 40);
+  sheet.setRowHeight(2, 30);
+  sheet.setRowHeight(3, 28);
+  sheet.setRowHeight(4, 28);
+  sheet.setColumnWidth(2, 150);
+  sheet.setColumnWidth(3, 130);
+  sheet.setColumnWidth(5, 150);
+  sheet.setColumnWidth(6, 130);
+  sheet.getRange(1, 8, 6, 19).setBackground('#ffffff');
+  var kept = [];
+  sheet.getConditionalFormatRules().forEach(function(rule) {
+    var above = rule.getRanges().some(function(range) { return range.getRow() < header; });
+    if (!above) kept.push(rule);
+  });
+  if (kept.length !== sheet.getConditionalFormatRules().length) sheet.setConditionalFormatRules(kept);
 }
 
 function already_(sheet, id) {
