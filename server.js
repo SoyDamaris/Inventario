@@ -395,6 +395,8 @@ function ensure() {
   if (!(Number(db.settings.nightAbsentPay) > 0)) db.settings.nightAbsentPay = 20;
   if (applyList) persistSync();
   db.users ||= [];
+  db.deletedUsers ||= [];
+  db.users = db.users.filter((user) => user && !db.deletedUsers.some((item) => item && item.id === user.id));
   db.products ||= [];
   db.shifts ||= [];
   db.nightDuties ||= [];
@@ -439,11 +441,32 @@ function richness(data) {
   return (data.sales || []).length * 20 + ((tires && tires.items) || []).length * 5 + (data.products || []).length + data.users.length;
 }
 
+function applyKept(target, kept) {
+  target.deletedUsers ||= [];
+  (kept || []).forEach((item) => {
+    if (!item || !item.id) return;
+    if (!target.deletedUsers.some((found) => found.id === item.id)) target.deletedUsers.push({ id: item.id, username: item.username || '' });
+  });
+  const before = (target.users || []).length;
+  target.users = (target.users || []).filter((user) => user && !userDeleted(target.deletedUsers, user));
+  return target.users.length !== before;
+}
+
+function userDeleted(list, user) {
+  if (!user) return false;
+  return (list || []).some((item) => item && item.id && user.id && item.id === user.id);
+}
+
 function mergeMissing(base, extra) {
   if (!extra) return;
-  base.users ||= [];
+  base.deletedUsers ||= [];
+  (extra.deletedUsers || []).forEach((item) => {
+    if (!item || !item.id) return;
+    if (!base.deletedUsers.some((found) => found.id === item.id)) base.deletedUsers.push({ id: item.id, username: item.username || '' });
+  });
+  base.users = (base.users || []).filter((user) => user && !userDeleted(base.deletedUsers, user));
   (extra.users || []).forEach((user) => {
-    if (!user || !user.username) return;
+    if (!user || !user.username || userDeleted(base.deletedUsers, user)) return;
     const found = base.users.find((item) => item.username === user.username);
     if (!found) {
       base.users.push(user);
@@ -528,8 +551,10 @@ async function pullShared() {
     try { remote = await loadRemote(); } catch (error) { console.error(error.message); return; }
     if (pendingPush > 0 || !remote) return;
     if ((Number(remote.revision) || 0) > (Number(db.revision) || 0)) {
+      const kept = (db.deletedUsers || []).slice();
       db = remote;
       ensure();
+      if (applyKept(db, kept)) await pushShared();
       persistSync();
     }
   });
@@ -565,9 +590,14 @@ async function syncOnStart() {
     return;
   }
   if ((Number(remote.revision) || 0) > (Number(db.revision) || 0)) {
+    const kept = (db.deletedUsers || []).slice();
     db = remote;
     ensure();
     persistSync();
+    if (applyKept(db, kept)) {
+      persistSync();
+      await pushShared();
+    }
   }
 }
 
@@ -1330,6 +1360,8 @@ async function handleApi(req, res, pathname) {
     requireUser(req, 'gerente');
     const id = decodeURIComponent(employeeId[1]);
     const employee = findEmployee(id);
+    db.deletedUsers ||= [];
+    if (!db.deletedUsers.some((item) => item.id === employee.id)) db.deletedUsers.push({ id: employee.id, username: employee.username });
     db.users = db.users.filter((item) => item.id !== employee.id);
     for (const [sid, session] of sessions) {
       if (session.userId === employee.id) sessions.delete(sid);
@@ -1393,10 +1425,12 @@ async function handleApi(req, res, pathname) {
     const employee = findEmployee(body.employeeId);
     const date = cleanDate(body.date || today());
     const quota = cleanNumber(body.quota, { min: 0.01, max: 1000000000, label: 'La cuota' });
+    const salary = cleanNumber(body.salary, { min: 0.01, max: 1000000000, label: 'El salario de la noche' });
     db.nightDuties ||= [];
     let duty = db.nightDuties.find((item) => item.employeeId === employee.id && item.date === date);
     if (duty) {
       duty.quota = quota;
+      duty.salary = salary;
       duty.employeeName = employee.name;
     } else {
       duty = {
@@ -1405,6 +1439,7 @@ async function handleApi(req, res, pathname) {
         employeeName: employee.name,
         date,
         quota,
+        salary,
         note: cleanText(body.note, 200),
         createdAt: new Date().toISOString(),
       };
@@ -1424,6 +1459,7 @@ async function handleApi(req, res, pathname) {
       db.nightDuties = db.nightDuties.filter((item) => item.id !== duty.id);
     } else if (user.role === 'gerente') {
       if (body.quota !== undefined && body.quota !== '') duty.quota = cleanNumber(body.quota, { min: 0.01, max: 1000000000, label: 'La cuota' });
+      if (body.salary !== undefined && body.salary !== '') duty.salary = cleanNumber(body.salary, { min: 0.01, max: 1000000000, label: 'El salario de la noche' });
       if ('note' in body) duty.note = cleanText(body.note, 200);
       if ('coverEmployeeId' in body) applyNightCover(duty, body);
       const employee = db.users.find((item) => item.id === duty.employeeId);
@@ -1637,22 +1673,23 @@ function employeeFromBody(body, { creating, current }) {
   if (password && (password.length < 4 || password.length > 72)) {
     throw httpError(400, 'La contraseña debe tener al menos 4 caracteres.');
   }
-  const payPercent = isOn(body.payPercent);
-  const paySalary = isOn(body.paySalary);
-  const payAbsent = isOn(body.payAbsent);
-  const chosen = [payPercent, paySalary, payAbsent].filter(Boolean).length;
-  if (chosen < 1) throw httpError(400, 'Elige al menos una forma de pago.');
-  if (chosen > 2) throw httpError(400, 'Elige como máximo dos.');
+  let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' ? body.payMode : '';
+  if (!payMode) {
+    const payPercent = isOn(body.payPercent);
+    const paySalary = isOn(body.paySalary);
+    if (payPercent === paySalary) throw httpError(400, 'Elige porcentaje o salario.');
+    payMode = payPercent ? 'porcentaje' : 'salario';
+  }
+  const payPercent = payMode === 'porcentaje';
+  const paySalary = payMode === 'salario';
   const dailySalary = paySalary
     ? cleanNumber(body.dailySalary, { min: 0.01, max: 100000000, label: 'El salario del día' })
     : 0;
   const commissionPercent = payPercent
     ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
     : 0;
-  const absentPay = payAbsent
-    ? cleanNumber(body.absentPay, { min: 0.01, max: 100000000, label: 'El monto' })
-    : 0;
-  const payMode = payPercent ? 'porcentaje' : paySalary ? 'salario' : 'ausente';
+  const payAbsent = false;
+  const absentPay = 0;
   return {
     name,
     username: cleanUsername(body.username),

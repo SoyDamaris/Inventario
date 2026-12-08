@@ -22,6 +22,7 @@ function doPost(e) {
     var book = spreadsheet_(folder, 'Ventas ' + year);
     if (year === '2026') preparar2026_(book);
     var sheet = monthSheet_(book, monthIndex);
+    touched[book.getId() + '|' + sheet.getName()] = sheet;
     if (already_(sheet, sale.id)) {
       written.push({ sheet: sheet.getName(), skipped: true, id: sale.id });
       return;
@@ -50,17 +51,18 @@ function doPost(e) {
     ];
     var at = Math.max(sheet.getLastRow(), 1) + 1;
     sheet.getRange(at, 1, 1, HEADERS.length).setValues([row]);
-    touched[book.getId() + '|' + sheet.getName()] = sheet;
     written.push({ sheet: sheet.getName(), row: at, id: sale.id, url: book.getUrl() });
   });
   Object.keys(touched).forEach(function(key) {
     var sheet = touched[key];
-    if (sheet.getLastRow() > 1) {
-      sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length).sort([
+    var header = headerRow_(sheet);
+    if (header && sheet.getLastRow() > header) {
+      sheet.getRange(header + 1, 1, sheet.getLastRow() - header, HEADERS.length).sort([
         { column: 2, ascending: true },
         { column: 5, ascending: true }
       ]);
     }
+    resumenPagos_(sheet);
   });
   SpreadsheetApp.flush();
   return ContentService.createTextOutput(JSON.stringify({
@@ -121,8 +123,9 @@ function quitarPruebas_() {
   if (!files.hasNext()) return 0;
   var book = SpreadsheetApp.open(files.next());
   var sheet = book.getSheetByName('Noviembre');
-  if (!sheet || sheet.getLastRow() < 2) return 0;
-  var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length).getValues();
+  var header = sheet ? headerRow_(sheet) : 0;
+  if (!sheet || !header || sheet.getLastRow() <= header) return 0;
+  var values = sheet.getRange(header + 1, 1, sheet.getLastRow() - header, HEADERS.length).getValues();
   var removed = 0;
   for (var i = values.length - 1; i >= 0; i--) {
     var id = String(values[i][0] || '');
@@ -130,7 +133,7 @@ function quitarPruebas_() {
     var employee = String(values[i][5] || '');
     var filled = values[i].some(function(cell) { return String(cell) !== ''; });
     if (filled && (id.indexOf('prueba-') === 0 || employee === 'Prueba' || day === '')) {
-      sheet.deleteRow(i + 2);
+      sheet.deleteRow(i + header + 1);
       removed++;
     }
   }
@@ -160,15 +163,10 @@ function monthSheet_(book, monthIndex) {
   var sheet = book.getSheetByName(name);
   if (!sheet) {
     sheet = book.insertSheet(name);
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold').setBackground('#ab2125').setFontColor('#ffffff');
-    sheet.hideColumns(1);
-    sheet.setFrozenRows(1);
     orderMonths_(book);
     sheet = book.getSheetByName(name);
-  } else {
-    sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
   }
+  ensureLayout_(sheet);
   var blank = book.getSheetByName('Hoja 1');
   if (blank && book.getSheets().length > 1 && blank.getLastRow() === 0) book.deleteSheet(blank);
   return sheet;
@@ -183,6 +181,99 @@ function orderMonths_(book) {
     book.moveActiveSheet(position);
     position = position + 1;
   });
+}
+
+function headerRow_(sheet) {
+  var last = Math.max(sheet.getLastRow(), 1);
+  var col = sheet.getRange(1, 1, last, 1).getValues();
+  for (var i = 0; i < col.length; i++) {
+    if (String(col[i][0]) === 'Id') return i + 1;
+  }
+  return 0;
+}
+
+function ensureLayout_(sheet) {
+  var header = headerRow_(sheet);
+  if (!header) {
+    sheet.getRange(6, 1, 1, HEADERS.length).setValues([HEADERS]);
+    header = 6;
+  } else if (header < 6) {
+    sheet.insertRowsBefore(1, 6 - header);
+    header = 6;
+  }
+  sheet.getRange(header, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold').setBackground('#ab2125').setFontColor('#ffffff');
+  sheet.hideColumns(1);
+  sheet.setFrozenRows(header);
+  return header;
+}
+
+function round2_(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function pagosDe_(text) {
+  var box = { yappy: 0, efectivo: 0 };
+  var source = String(text || '');
+  var match;
+  var pattern = /(Yappy|Efectivo)\s+([0-9]+(?:[.,][0-9]+)?)/gi;
+  while ((match = pattern.exec(source))) {
+    var key = String(match[1]).toLowerCase() === 'yappy' ? 'yappy' : 'efectivo';
+    box[key] += round2_(String(match[2]).replace(',', '.'));
+  }
+  return box;
+}
+
+function resumenPagos_(sheet) {
+  var header = ensureLayout_(sheet);
+  var last = sheet.getLastRow();
+  var yappyDay = 0;
+  var yappyMonth = 0;
+  var cashDay = 0;
+  var cashMonth = 0;
+  var latest = 0;
+  var now = new Date();
+  var monthIndex = MONTHS.indexOf(sheet.getName());
+  var day = now.getMonth() === monthIndex ? now.getDate() : 0;
+  if (last > header) {
+    var values = sheet.getRange(header + 1, 1, last - header, HEADERS.length).getValues();
+    values.forEach(function(row) {
+      if (String(row[15]) === 'Anulada') return;
+      var rowDay = Number(row[1]) || 0;
+      if (rowDay > latest) latest = rowDay;
+      var pay = pagosDe_(row[12]);
+      yappyMonth += pay.yappy;
+      cashMonth += pay.efectivo;
+    });
+    if (!day) day = latest;
+    values.forEach(function(row) {
+      if (String(row[15]) === 'Anulada') return;
+      if (Number(row[1]) !== day) return;
+      var pay = pagosDe_(row[12]);
+      yappyDay += pay.yappy;
+      cashDay += pay.efectivo;
+    });
+  }
+  if (!day) day = now.getMonth() === monthIndex ? now.getDate() : 1;
+  sheet.getRange('B1:G4').breakApart();
+  sheet.getRange('B1:G1').merge().setValue('Pagos de ' + sheet.getName()).setBackground('#0F0D0E').setFontColor('#ffffff').setFontWeight('bold').setFontSize(16).setHorizontalAlignment('left').setVerticalAlignment('middle');
+  sheet.getRange('B2').setValue('Yappy de este día');
+  sheet.getRange('C2').setValue(round2_(yappyDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
+  sheet.getRange('E2').setValue('Yappy de todo el mes');
+  sheet.getRange('F2').setValue(round2_(yappyMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
+  sheet.getRange('B3').setValue('Efectivo de este día');
+  sheet.getRange('C3').setValue(round2_(cashDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
+  sheet.getRange('E3').setValue('Efectivo de todo el mes');
+  sheet.getRange('F3').setValue(round2_(cashMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14);
+  sheet.getRange('B4').setValue('Día ' + day + ' de ' + sheet.getName()).setFontColor('#6b6566');
+  sheet.getRange('B2:C3').setBackground('#fff7f7').setFontColor('#0F0D0E');
+  sheet.getRange('E2:F3').setBackground('#f6f3f3').setFontColor('#0F0D0E');
+  sheet.getRange('B2:B3').setFontColor('#6b6566');
+  sheet.getRange('E2:E3').setFontColor('#6b6566');
+  sheet.setRowHeight(1, 36);
+  sheet.setColumnWidth(2, 200);
+  sheet.setColumnWidth(3, 120);
+  sheet.setColumnWidth(5, 210);
+  sheet.setColumnWidth(6, 120);
 }
 
 function already_(sheet, id) {

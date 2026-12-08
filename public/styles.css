@@ -339,7 +339,13 @@ input.stock-input {
 .log time, .lines small { color: var(--muted); white-space: nowrap; }
 
 .account { border-radius: 16px; padding: 14px; margin-bottom: 8px; }
-.strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.pay-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 16px; }
+.pay-split article { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 6px; box-shadow: var(--shadow); }
+.pay-split h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }
+.pay-split article:first-child h3 { color: var(--red); }
+.pay-split article div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.pay-split strong { font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }
 .strip div { background: var(--black); color: #ffffff; border-radius: 16px; padding: 14px; }
 .strip span { color: #f0c2c4; }
 .strip strong { font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }
@@ -532,7 +538,7 @@ table.sheet td.actions .btn { margin-right: 4px; }
   .topbar { flex-direction: column; align-items: stretch; padding-top: 20px; }
   .topbar h1 { font-size: 34px; }
   .search, .sort select { width: 100%; max-width: 420px; }
-  .stats, .strip { grid-template-columns: 1fr 1fr; }
+  .stats, .strip, .pay-split { grid-template-columns: 1fr 1fr; }
   .stat strong { font-size: 28px; }
   .section-head, .catalog-head, .team-head, .account, .banner { flex-wrap: wrap; align-items: flex-start; }
   .hours-form, .split, .banner, .account { grid-template-columns: 1fr; display: grid; }
@@ -576,8 +582,9 @@ table.sheet td.actions .btn { margin-right: 4px; }
   .search, .sort select { max-width: none; }
   .section-head h2, .catalog-head h2, .sale-section h3 { font-size: 24px; }
   .stat { padding: 12px; }
-  .stat strong, .strip strong { font-size: 24px; }
+  .stat strong, .strip strong, .pay-split strong { font-size: 24px; }
   .stats, .strip { gap: 8px; }
+  .pay-split { grid-template-columns: 1fr; }
   .person, .alert, .tire-row { grid-template-columns: 1fr; }
   .person em, .alert em { justify-self: start; }
   .tire-row { justify-items: stretch; }

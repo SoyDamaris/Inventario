@@ -196,7 +196,6 @@ function payLabel(emp) {
   const parts = [];
   if (flags.percent) parts.push(`${percentLabel(emp.commissionPercent)} de las ventas`);
   if (flags.salary) parts.push(`Salario ${money(emp.dailySalary || 0)} por día`);
-  if (flags.absent) parts.push(`Si no va, me paga ${money(emp.absentPay || 0)}`);
   return parts.join(' · ') || 'Sin forma de pago';
 }
 
@@ -221,6 +220,7 @@ function sumEmployee(emp, day) {
   const tips = roundMoney(sales.reduce((total, item) => total + (Number(item.tip) || 0), 0));
   const tires = roundMoney(sales.reduce((total, item) => total + tireAmountOf(item), 0));
   const cover = coverPayOf(emp.id, day);
+  const nightSalary = nightSalaryOf(emp.id, day);
   const flags = payFlags(emp);
   const mode = payModeOf(emp);
   let earned = 0;
@@ -236,11 +236,10 @@ function sumEmployee(emp, day) {
     commission = roundMoney(sales.reduce((total, item) => total + Number(item.commissionAmount || 0), 0));
     earned += commission;
   }
-  const absentCharge = absentChargeOf(emp, day);
   const base = roundMoney(earned);
-  earned = roundMoney(base + tips + cover - absentCharge);
+  earned = roundMoney(base + tips + cover + nightSalary);
   return {
-    salesTotal, commission, tips, tires, cover, salary, absentCharge, paid, earned, base, mode,
+    salesTotal, commission, tips, tires, cover, salary, nightSalary, paid, earned, base, mode,
     owed: roundMoney(earned - paid),
     sales, allSales, payments,
   };
@@ -504,7 +503,7 @@ function homeManager() {
       const bits = [];
       if (flags.salary) bits.push(`Salario del día · ${money(day.salary)}`);
       if (flags.percent) bits.push(`${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`);
-      if (day.absentCharge > 0) bits.push(`Si no va, me paga · ${money(day.absentCharge)}`);
+      if (day.nightSalary > 0) bits.push(`Salario de la noche · ${money(day.nightSalary)}`);
       if (day.cover > 0) bits.push(`noche ${money(day.cover)}`);
       const dayPay = bits.join(' · ') || 'Sin pago de este día';
       return `<button class="person" type="button" data-action="open-and-go" data-id="${esc(emp.id)}">
@@ -516,6 +515,7 @@ function homeManager() {
     : `<div class="empty">Todavía no hay empleados. Crea sus cuentas para ver la comisión y lo que falta por pagar.</div>`;
   return `${demoBanner()}
     <p class="date">${esc(date)}</p>
+    ${paySplit(todayISO())}
     <div class="stats">
       <button class="stat accent" type="button" data-action="go" data-view="equipo"><span>Pago de hoy</span><strong>${money(roundMoney(state.employees.reduce((total, emp) => total + sumEmployee(emp, todayISO()).earned, 0)))}</strong></button>
       <button class="stat" type="button" data-action="go-filter" data-filter="agotado"><span>Agotados</span><strong>${counts.agotado}</strong></button>
@@ -603,7 +603,6 @@ function inventory() {
     <tbody>${rows}</tbody>
   </table></div>` : `<div class="empty">${state.products.length ? 'No hay productos con esa búsqueda o ese filtro.' : 'Todavía no hay productos. Agrega el primero.'}</div>`;
   return `${state.user.role === 'gerente' ? '' : employeeStrip()}
-    ${tireInventory()}
     <p class="lead">La tabla es la misma para el empleado y para el gerente: se agregan y se quitan filas desde aquí.</p>
     <div class="toolbar">
       <div class="chips">${chips}</div>
@@ -622,7 +621,7 @@ function employeeStrip() {
   return `<section class="strip">
     ${flags.salary ? `<div><span>Salario de este día</span><strong>${money(day.salary)}</strong></div>` : ''}
     ${flags.percent ? `<div><span>Porcentaje de este día</span><strong>${money(day.commission)}</strong></div>` : ''}
-    ${day.absentCharge > 0 ? `<div><span>Si no va, me paga</span><strong>${money(day.absentCharge)}</strong></div>` : ''}
+    ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
     <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
     ${day.cover > 0 ? `<div><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
     <div><span>Ventas de este día</span><strong>${money(day.salesTotal)}</strong></div>
@@ -717,6 +716,39 @@ function coverNotice(employeeId, date) {
   </article>`).join('');
 }
 
+function nightSalaryOf(employeeId, day) {
+  return roundMoney((state.nightDuties || []).filter((duty) => duty.employeeId === employeeId && (day === 'all' || duty.date === day)).reduce((sum, duty) => sum + (Number(duty.salary) || 0), 0));
+}
+
+function collectedOf(sales) {
+  const box = { yappy: 0, efectivo: 0 };
+  (sales || []).filter((sale) => !sale.voided).forEach((sale) => {
+    (sale.payments || []).forEach((pay) => {
+      const method = pay.method === 'yape' ? 'yappy' : pay.method;
+      if (method === 'yappy' || method === 'efectivo') box[method] += Number(pay.amount) || 0;
+    });
+  });
+  return { yappy: roundMoney(box.yappy), efectivo: roundMoney(box.efectivo) };
+}
+
+function paySplit(day) {
+  const month = String(day || '').slice(0, 7);
+  const today = collectedOf(state.sales.filter((sale) => sale.date === day));
+  const all = collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month));
+  return `<section class="pay-split">
+    <article>
+      <h3>Yappy</h3>
+      <div><span>Este día</span><strong>${money(today.yappy)}</strong></div>
+      <div><span>Todo el mes</span><strong>${money(all.yappy)}</strong></div>
+    </article>
+    <article>
+      <h3>Efectivo</h3>
+      <div><span>Este día</span><strong>${money(today.efectivo)}</strong></div>
+      <div><span>Todo el mes</span><strong>${money(all.efectivo)}</strong></div>
+    </article>
+  </section>`;
+}
+
 function nightSalesOf(employeeId, date) {
   return roundMoney(state.sales.filter((sale) => !sale.voided && sale.employeeId === employeeId && sale.date === date && sale.shift === 'noche').reduce((sum, sale) => sum + Number(sale.total || 0), 0));
 }
@@ -747,7 +779,7 @@ function nightCard(duty) {
       <div>
         <h3>${esc(name)}</h3>
         <p class="night-tag">Turno de la noche · ${esc(name)}</p>
-        <p>Cuota ${money(result.quota)} · Noche del ${esc(formatDate(duty.date))}</p>
+        <p>Cuota ${money(result.quota)}${Number(duty.salary) > 0 ? ` · Salario de la noche ${money(duty.salary)}` : ''} · Noche del ${esc(formatDate(duty.date))}</p>
       </div>
       <span class="badge ${result.key}">${result.label}</span>
     </div>
@@ -756,9 +788,12 @@ function nightCard(duty) {
     ${result.label === 'No fue' && duty.coverEmployeeId ? `<p class="quota-detail">Se le pagan ${money(duty.coverAmount)} a ${esc(state.employees.find((item) => item.id === duty.coverEmployeeId)?.name || duty.coverEmployeeName || 'un trabajador del día')}.</p>` : ''}
     ${result.label === 'No fue' && manager ? coverForm(duty) : ''}
     ${manager ? `<form class="quota-edit" data-action="save-night-quota" data-id="${esc(duty.id)}">
-      <label class="field"><span>Cambiar cuota</span><input name="quota" inputmode="decimal" value="${esc(duty.quota)}" required></label>
+      <div class="split">
+        <label class="field"><span>Cambiar cuota</span><input name="quota" inputmode="decimal" value="${esc(duty.quota)}" required></label>
+        <label class="field"><span>Salario de la noche</span><input name="salary" inputmode="decimal" value="${esc(duty.salary || '')}" required></label>
+      </div>
       <div class="inline-actions">
-        <button class="btn small" type="submit">Guardar cuota</button>
+        <button class="btn small" type="submit">Guardar</button>
         <button class="btn danger small" type="button" data-action="delete-night" data-id="${esc(duty.id)}">Quitar</button>
       </div>
     </form>` : ''}
@@ -791,12 +826,8 @@ function nightPage() {
           <label class="field"><span>Quién trabaja</span><select name="employeeId" required>${options}</select></label>
           <label class="field"><span>Cuota de la noche</span><input name="quota" inputmode="decimal" placeholder="25" required></label>
         </div>
+        <label class="field"><span>Salario de la noche</span><input name="salary" inputmode="decimal" placeholder="20" required></label>
         <button class="btn" type="submit">Guardar noche</button>
-      </form>
-      <form class="sale-section" data-action="save-absent-pay">
-        <label class="field"><span>Si no va, me paga</span><input name="nightAbsentPay" inputmode="decimal" value="${esc(absentPay())}" required></label>
-        <p class="muted">Ese monto queda listo cuando el de la noche no va. Casi siempre son 20 dólares, y aquí lo cambias.</p>
-        <button class="btn" type="submit">Guardar monto</button>
       </form>`
     : `<form class="sale-section" data-action="save-night-profile">
         <p class="muted">Tu nombre y un dato de esta noche. La cuota la pone el gerente.</p>
@@ -807,7 +838,7 @@ function nightPage() {
       </form>`;
   const list = duties.length ? duties.map(nightCard).join('') : '<div class="empty">Esta noche no hay nadie anotado.</div>';
   const mineCover = manager ? '' : coverNotice(state.user.id, state.day);
-  return `<p class="lead">${manager ? 'Elige el día, quién trabaja y a cuánto tiene que llegar. Si cambia la cuota, la vuelves a guardar.' : 'Aquí ves si llegaste a la cuota de la noche. Tus ventas con el turno Noche son las que cuentan.'}</p>
+  return `<p class="lead">${manager ? 'Elige el día, quién trabaja, la cuota y el salario de esa noche. Las dos cosas se guardan juntas.' : 'Aquí ves si llegaste a la cuota de la noche y el salario de esa noche. Tus ventas con el turno Noche son las que cuentan.'}</p>
     <div class="section-head"><h2>${esc(dayName(state.day))}</h2>${daySelect()}</div>
     ${form}
     ${mineCover}
@@ -836,7 +867,7 @@ function employeeCard(emp) {
       <div><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       ${flags.salary ? `<div><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
       ${flags.percent ? `<div><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
-      ${day.absentCharge > 0 ? `<div><span>Si no va, me paga</span><strong>${money(day.absentCharge)}</strong></div>` : ''}
+      ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
       ${day.tires > 0 ? `<div><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
       ${day.cover > 0 ? `<div><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
@@ -900,7 +931,6 @@ function commissionsPage() {
   const leadParts = [];
   if (flags.salary) leadParts.push(`Tu salario es ${money(state.user.dailySalary || 0)} por día.`);
   if (flags.percent) leadParts.push(`Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`);
-  if (flags.absent) leadParts.push(`Si no vas, pagas ${money(state.user.absentPay || 0)}.`);
   const lead = leadParts.join(' ');
   const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   return `${nightNote(state.user, state.day)}${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
@@ -908,7 +938,7 @@ function commissionsPage() {
     <div class="stats">
       ${flags.salary ? `<div class="stat accent"><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
       ${flags.percent ? `<div class="stat${flags.salary ? '' : ' accent'}"><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
-      ${day.absentCharge > 0 ? `<div class="stat"><span>Si no va, me paga</span><strong>${money(day.absentCharge)}</strong></div>` : ''}
+      ${day.nightSalary > 0 ? `<div class="stat"><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
       ${day.cover > 0 ? `<div class="stat"><span>Por la noche que no fue</span><strong>${money(day.cover)}</strong></div>` : ''}
       <div class="stat"><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
@@ -1278,6 +1308,7 @@ function salesRegister() {
     current.tips += Number(sale.tip) || 0;
     people.set(key, current);
   });
+  const dayPay = collectedOf(daySales);
   const dayTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
   const tipsTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.tip) || 0), 0));
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
@@ -1323,11 +1354,14 @@ function salesRegister() {
     ${sheetNote}
     <section class="strip">
       <div><span>Total del día</span><strong>${money(dayTotal)}</strong></div>
+      <div><span>Yappy</span><strong>${money(dayPay.yappy)}</strong></div>
+      <div><span>Efectivo</span><strong>${money(dayPay.efectivo)}</strong></div>
       <div><span>Pago a empleados</span><strong>${money(payTotal)}</strong></div>
       <div><span>Propinas</span><strong>${money(tipsTotal)}</strong></div>
     </section>
     ${sections}
     <div class="stats">${summary || `<div class="stat accent"><span>Pago de hoy</span><strong>${money(0)}</strong></div>`}</div>
+    ${manager ? paySplit(state.day) : ''}
     ${table}`;
 }
 
@@ -1577,18 +1611,16 @@ function accountModal() {
   const flags = payFlags(emp);
   return `<form class="dialog" data-action="save-employee">
     <h2>${emp ? 'Editar empleado' : 'Nuevo empleado'}</h2>
-    <p class="muted">Elige una o dos. No se pueden marcar las tres.</p>
+    <p class="muted">Elige una de las dos: porcentaje o salario.</p>
     <label class="field"><span>Nombre</span><input name="name" maxlength="60" value="${esc(emp?.name || '')}" required></label>
     <label class="field"><span>Usuario</span><input name="username" maxlength="20" value="${esc(emp?.username || '')}" required></label>
     <label class="field"><span>Contraseña</span><input name="password" type="password" autocomplete="new-password" placeholder="${emp ? 'Déjala en blanco para no cambiarla' : 'Mínimo 4 caracteres'}"></label>
     <div class="pay-options">
-      <label><input type="checkbox" name="payPercent" ${flags.percent ? 'checked' : ''}> Porcentaje de las ventas</label>
-      <label><input type="checkbox" name="paySalary" ${flags.salary ? 'checked' : ''}> Salario por día</label>
-      <label><input type="checkbox" name="payAbsent" ${flags.absent ? 'checked' : ''}> Si no va, me paga</label>
+      <label><input type="radio" name="payMode" value="porcentaje" ${flags.salary && !flags.percent ? '' : 'checked'}> Porcentaje de las ventas</label>
+      <label><input type="radio" name="payMode" value="salario" ${flags.salary && !flags.percent ? 'checked' : ''}> Salario por día</label>
     </div>
-    <label class="field" id="pay-percent" ${flags.percent ? '' : 'hidden'}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
-    <label class="field" id="pay-salary" ${flags.salary ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
-    <label class="field" id="pay-absent" ${flags.absent ? '' : 'hidden'}><span>Monto</span><input name="absentPay" inputmode="decimal" value="${esc(emp?.absentPay || '')}" placeholder="20"></label>
+    <label class="field" id="pay-percent" ${flags.salary && !flags.percent ? 'hidden' : ''}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
+    <label class="field" id="pay-salary" ${flags.salary && !flags.percent ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
     <label class="check"><input type="checkbox" name="active" ${emp && emp.active === false ? '' : 'checked'}> Puede iniciar sesión</label>
     <p class="form-error" data-form-error hidden></p>
     <div class="dialog-actions">
@@ -2022,6 +2054,7 @@ async function onSubmit(event) {
           employeeId: data.employeeId,
           date: state.day,
           quota: requireQty(data.quota, 'La cuota'),
+          salary: requireQty(data.salary, 'El salario de la noche'),
         },
       });
       await refresh();
@@ -2031,7 +2064,7 @@ async function onSubmit(event) {
     if (action === 'save-night-quota') {
       await api(`/api/night-duties/${form.dataset.id}`, {
         method: 'PUT',
-        body: { quota: requireQty(data.quota, 'La cuota') },
+        body: { quota: requireQty(data.quota, 'La cuota'), salary: requireQty(data.salary, 'El salario de la noche') },
       });
       await refresh();
       showToast('Cuota actualizada.');
@@ -2087,22 +2120,18 @@ async function onSubmit(event) {
       return;
     }
     if (action === 'save-employee') {
-      const payPercent = Boolean(form.elements.payPercent?.checked);
-      const paySalary = Boolean(form.elements.paySalary?.checked);
-      const payAbsent = Boolean(form.elements.payAbsent?.checked);
-      const chosen = [payPercent, paySalary, payAbsent].filter(Boolean).length;
-      if (chosen < 1) throw new Error('Elige al menos una forma de pago.');
-      if (chosen > 2) throw new Error('Elige como máximo dos.');
+      const payMode = form.elements.payMode?.value === 'salario' ? 'salario' : 'porcentaje';
       const payload = {
         name: data.name,
         username: data.username,
         password: data.password || '',
-        payPercent,
-        paySalary,
-        payAbsent,
-        commissionPercent: payPercent ? requireQty(data.commissionPercent, 'El porcentaje') : 0,
-        dailySalary: paySalary ? requireQty(data.dailySalary, 'El salario del día') : 0,
-        absentPay: payAbsent ? requireQty(data.absentPay, 'El monto') : 0,
+        payMode,
+        payPercent: payMode === 'porcentaje',
+        paySalary: payMode === 'salario',
+        payAbsent: false,
+        commissionPercent: payMode === 'porcentaje' ? requireQty(data.commissionPercent, 'El porcentaje') : 0,
+        dailySalary: payMode === 'salario' ? requireQty(data.dailySalary, 'El salario del día') : 0,
+        absentPay: 0,
         hourlyRate: 0,
         active: Boolean(form.elements.active?.checked),
       };
@@ -2163,19 +2192,12 @@ function onChange(event) {
     state.day = event.target.value || todayISO();
     render();
   }
-  if (event.target.name === 'payPercent' || event.target.name === 'paySalary' || event.target.name === 'payAbsent') {
-    const form = event.target.form;
-    const boxes = ['payPercent', 'paySalary', 'payAbsent'].map((name) => form?.elements[name]).filter(Boolean);
-    if (boxes.filter((box) => box.checked).length > 2) {
-      event.target.checked = false;
-      showToast('Elige como máximo dos.', 'err');
-    }
+  if (event.target.name === 'payMode') {
+    const salary = event.target.value === 'salario';
     const percent = document.getElementById('pay-percent');
-    const salary = document.getElementById('pay-salary');
-    const absent = document.getElementById('pay-absent');
-    if (percent) percent.hidden = !form.elements.payPercent.checked;
-    if (salary) salary.hidden = !form.elements.paySalary.checked;
-    if (absent) absent.hidden = !form.elements.payAbsent.checked;
+    const salaryBox = document.getElementById('pay-salary');
+    if (percent) percent.hidden = salary;
+    if (salaryBox) salaryBox.hidden = !salary;
   }
   if (event.target.id === 'sort') {
     state.sort = event.target.value;
