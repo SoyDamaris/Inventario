@@ -758,16 +758,19 @@ function payThrough(day) {
 
 function paySplit(day) {
   const box = payThrough(day);
+  const monthName = box.label === 'Hasta hoy' ? 'Este mes' : 'Todo el mes';
+  const monthHint = box.label === 'Hasta hoy' ? 'hasta hoy' : 'el mes completo';
+  const line = (label, hint, amount, month) => `<div class="${month ? 'month' : 'day'}"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><strong>${money(amount)}</strong></div>`;
   return `<section class="pay-split">
     <article>
       <h3>Yappy</h3>
-      <div><span>Este día</span><strong>${money(box.day.yappy)}</strong></div>
-      <div><span>${box.label}</span><strong>${money(box.month.yappy)}</strong></div>
+      ${line('Este día', '', box.day.yappy, false)}
+      ${line(monthName, monthHint, box.month.yappy, true)}
     </article>
     <article>
       <h3>Efectivo</h3>
-      <div><span>Este día</span><strong>${money(box.day.efectivo)}</strong></div>
-      <div><span>${box.label}</span><strong>${money(box.month.efectivo)}</strong></div>
+      ${line('Este día', '', box.day.efectivo, false)}
+      ${line(monthName, monthHint, box.month.efectivo, true)}
     </article>
   </section>`;
 }
@@ -935,7 +938,7 @@ function accounts() {
         <label class="field"><span>Moneda</span><select name="currency">${['COP', 'MXN', 'USD', 'EUR', 'PEN', 'ARS', 'CLP'].map((code) => `<option ${code === state.settings.currency ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
       </div>
       <div class="section-head"><h2>Precios del registro de ventas</h2></div>
-      <p class="lead">Cada Rim y cada llanta tienen su precio. Quitar una llanta la saca de la lista enseguida. En cualquier venta, cada parche y cada válvula suman ${money(2)}.</p>
+      <p class="lead">Cada Rim tiene su precio. En cualquier venta, cada parche y cada válvula extra suman ${money(2)}.</p>
       ${catalogPriceEditor()}
       <button class="btn" type="submit">Guardar negocio</button>
     </form>
@@ -1158,7 +1161,7 @@ function catalogFromAccountsForm() {
 }
 
 function catalogPriceEditor() {
-  return (catalog().sections || []).map((section) => {
+  return (catalog().sections || []).filter((section) => section.kind === 'rims' || section.kind === 'single').map((section) => {
     let fields = '';
     if (section.kind === 'rims') {
       const rims = (section.rims || []).map((rim) => `<label class="field"><span>Rim ${rim}</span><input name="rim-${section.id}-${rim}" inputmode="decimal" value="${section.prices?.[rim] ? esc(section.prices[rim]) : ''}" placeholder="0"></label>`).join('');
@@ -1166,8 +1169,6 @@ function catalogPriceEditor() {
       fields = `<div class="price-grid">${rims}${extras}</div>`;
     } else if (section.kind === 'single') {
       fields = `<label class="field"><span>Precio</span><input name="single-${section.id}" inputmode="decimal" value="${section.price ? esc(section.price) : ''}" placeholder="0"></label>`;
-    } else {
-      fields = tireFields();
     }
     const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rim es la reparación. Válvulas, a 5 dólares, es para el carro que solo viene a cambiarlas. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${fields}</div>`;

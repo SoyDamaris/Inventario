@@ -349,6 +349,12 @@ input.stock-input {
 .pay-split h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }
 .pay-split article:first-child h3 { color: var(--red); }
 .pay-split article div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.pay-split article div.day strong { font-size: 22px; }
+.pay-split article div.month { align-items: center; padding: 14px 0 12px; }
+.pay-split article div.month span { display: flex; flex-direction: column; gap: 2px; }
+.pay-split article div.month small { color: var(--muted); font-size: 12px; font-weight: 600; }
+.pay-split article div.month strong { font-size: 34px; }
+.pay-split article:first-child div.month strong { color: var(--red); }
 .pay-split strong { font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }
 .strip div { background: var(--black); color: #ffffff; border-radius: 16px; padding: 14px; }
 .strip span { color: #f0c2c4; }
