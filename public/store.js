@@ -84,7 +84,7 @@
   }
 
   function cleanNumber(value, { min = 0, max = 1000000000, label }) {
-    const n = Number(value);
+    const n = Number(String(value ?? '').trim().replace(/\s/g, '').replace(',', '.'));
     if (!Number.isFinite(n) || n < min || n > max) fail(400, `${label} no es válido.`);
     return Math.round(n * 100) / 100;
   }
@@ -122,13 +122,15 @@
   }
 
   function payChoices(user) {
+    if (user && user.payMode === 'otros') return { payPercent: false, paySalary: false, payAbsent: false, other: true };
     if (user && (user.payPercent === true || user.payPercent === false || user.paySalary === true || user.paySalary === false || user.payAbsent === true)) {
-      return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true };
+      return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true, other: false };
     }
     return {
-      payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente'),
+      payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente' && user.payMode !== 'otros'),
       paySalary: Boolean(user && user.payMode === 'salario'),
       payAbsent: false,
+      other: false,
     };
   }
 
@@ -138,7 +140,7 @@
 
   function publicUser(user) {
     const choices = payChoices(user);
-    const payMode = choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
+    const payMode = choices.other ? 'otros' : choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
     return {
       id: user.id,
       name: user.name,
@@ -656,11 +658,11 @@
     const password = String(body.password || '');
     if (creating && password.length < 4) fail(400, 'La contraseña debe tener al menos 4 caracteres.');
     if (password && (password.length < 4 || password.length > 72)) fail(400, 'La contraseña debe tener al menos 4 caracteres.');
-    let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' ? body.payMode : '';
+    let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' || body.payMode === 'otros' ? body.payMode : '';
     if (!payMode) {
       const markedPercent = isOn(body.payPercent);
       const markedSalary = isOn(body.paySalary);
-      if (markedPercent === markedSalary) fail(400, 'Elige porcentaje o salario.');
+      if (markedPercent === markedSalary) fail(400, 'Elige porcentaje, salario u otros.');
       payMode = markedPercent ? 'porcentaje' : 'salario';
     }
     const payPercent = payMode === 'porcentaje';
@@ -1114,10 +1116,10 @@
       const paid = roundMoney(cleanPayments.reduce((sum, item) => sum + item.amount, 0));
       if (charged > 0 && Math.abs(paid - charged) > 0.009) fail(400, 'Los montos deben sumar el precio del servicio, ya con el descuento.');
       const total = charged;
-      const payMode = earnsPercent(employee) ? 'porcentaje' : 'salario';
-      const percent = payMode === 'salario' ? 0 : Number(employee.commissionPercent) || 0;
+      const payMode = earnsPercent(employee) ? 'porcentaje' : (employee.payMode === 'otros' ? 'otros' : 'salario');
+      const percent = payMode === 'porcentaje' ? Number(employee.commissionPercent) || 0 : 0;
       const tireAmount = tireMerchandise(resolved);
-      const commissionBase = payMode === 'salario' ? 0 : roundMoney(Math.max(0, total - tireAmount));
+      const commissionBase = payMode === 'porcentaje' ? roundMoney(Math.max(0, total - tireAmount)) : 0;
       let serviceName = resolved.map((line) => line.title).join(' + ');
       let description = resolved.map((line) => line.description).filter(Boolean).join('. ');
       if (bits.length) {

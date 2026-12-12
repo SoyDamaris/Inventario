@@ -176,15 +176,22 @@ function photo(product, size) {
 }
 
 function payFlags(emp) {
-  if (!emp) return { percent: false, salary: false, absent: false };
+  if (!emp) return { percent: false, salary: false, other: false, absent: false };
+  if (emp.payMode === 'otros') return { percent: false, salary: false, other: true, absent: false };
   if (emp.payPercent === true || emp.payPercent === false || emp.paySalary === true || emp.paySalary === false || emp.payAbsent === true) {
-    return { percent: emp.payPercent === true, salary: emp.paySalary === true, absent: emp.payAbsent === true };
+    return { percent: emp.payPercent === true, salary: emp.paySalary === true, other: false, absent: emp.payAbsent === true };
   }
-  return { percent: emp.payMode !== 'salario' && emp.payMode !== 'ausente', salary: emp.payMode === 'salario', absent: false };
+  return {
+    percent: emp.payMode !== 'salario' && emp.payMode !== 'ausente' && emp.payMode !== 'otros',
+    salary: emp.payMode === 'salario',
+    other: false,
+    absent: false,
+  };
 }
 
 function payModeOf(emp) {
   const flags = payFlags(emp);
+  if (flags.other) return 'otros';
   if (flags.percent && flags.salary) return 'ambos';
   if (flags.salary) return 'salario';
   if (flags.percent) return 'porcentaje';
@@ -193,6 +200,7 @@ function payModeOf(emp) {
 
 function payLabel(emp) {
   const flags = payFlags(emp);
+  if (flags.other) return 'Otros';
   const parts = [];
   if (flags.percent) parts.push(`${percentLabel(emp.commissionPercent)} de las ventas`);
   if (flags.salary) parts.push(`Salario ${money(emp.dailySalary || 0)} por día`);
@@ -420,7 +428,7 @@ function loginView() {
         <ul class="points">
           <li>Productos con foto, descripción y estado: disponible, queda poco o agotado.</li>
           <li>Una pantalla de gerencia y otra de empleados.</li>
-          <li>Cada empleado se paga con un porcentaje de la venta o con un salario por día.</li>
+          <li>Cada empleado se paga con un porcentaje, con un salario por día, o de otra forma.</li>
         </ul>
       </div>
     </div>
@@ -506,6 +514,7 @@ function homeManager() {
       const bits = [];
       if (flags.salary) bits.push(`Salario del día · ${money(day.salary)}`);
       if (flags.percent) bits.push(`${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`);
+      if (flags.other) bits.push('Otros');
       if (day.nightSalary > 0) bits.push(`Salario de la noche · ${money(day.nightSalary)}`);
       if (day.cover > 0) bits.push(`noche ${money(day.cover)}`);
       const dayPay = bits.join(' · ') || 'Sin pago de este día';
@@ -758,20 +767,25 @@ function payThrough(day) {
 
 function paySplit(day) {
   const box = payThrough(day);
-  const monthName = box.label === 'Hasta hoy' ? 'Este mes' : 'Todo el mes';
-  const monthHint = box.label === 'Hasta hoy' ? 'hasta hoy' : 'el mes completo';
-  const line = (label, hint, amount, month) => `<div class="${month ? 'month' : 'day'}"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><strong>${money(amount)}</strong></div>`;
-  return `<section class="pay-split">
-    <article>
-      <h3>Yappy</h3>
-      ${line('Este día', '', box.day.yappy, false)}
-      ${line(monthName, monthHint, box.month.yappy, true)}
-    </article>
-    <article>
-      <h3>Efectivo</h3>
-      ${line('Este día', '', box.day.efectivo, false)}
-      ${line(monthName, monthHint, box.month.efectivo, true)}
-    </article>
+  const when = new Date(`${day}T12:00:00`);
+  const monthName = when.toLocaleDateString('es', { month: 'long' });
+  const monthTitle = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+  const row = (label, amount) => `<div><span>${label}</span><strong>${money(amount)}</strong></div>`;
+  return `<section class="pay-board">
+    <h2>Pagos de ${esc(monthTitle)}</h2>
+    <div class="pay-split">
+      <article>
+        <h3>Yappy</h3>
+        ${row('Este día', box.day.yappy)}
+        ${row('Todo el mes', box.month.yappy)}
+      </article>
+      <article>
+        <h3>Efectivo</h3>
+        ${row('Este día', box.day.efectivo)}
+        ${row('Todo el mes', box.month.efectivo)}
+      </article>
+    </div>
+    <p class="pay-board-day">Día ${when.getDate()} de ${esc(monthTitle)}</p>
   </section>`;
 }
 
@@ -953,6 +967,7 @@ function commissionsPage() {
   const leadParts = [];
   if (flags.salary) leadParts.push(`Tu salario es ${money(state.user.dailySalary || 0)} por día.`);
   if (flags.percent) leadParts.push(`Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`);
+  if (flags.other) leadParts.push('Tus ventas se registran. Este pago no es por porcentaje ni por salario.');
   const lead = leadParts.join(' ');
   const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   return `${nightNote(state.user, state.day)}${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
@@ -1333,13 +1348,15 @@ function salesRegister() {
   const tipsTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.tip) || 0), 0));
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
     const emp = state.employees.find((person) => person.id === item.id);
-    const base = emp && payModeOf(emp) === 'salario' ? Number(emp.dailySalary) || 0 : item.pay;
+    const mode = emp ? payModeOf(emp) : 'porcentaje';
+    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? 0 : item.pay;
     return sum + base + item.tips;
   }, 0));
   const summary = [...people.values()].map((item) => {
     const emp = state.employees.find((person) => person.id === item.id);
-    const amount = (emp && payModeOf(emp) === 'salario' ? Number(emp.dailySalary) || 0 : item.pay) + item.tips;
-    const label = emp && payModeOf(emp) === 'salario' ? 'salario' : 'porcentaje';
+    const mode = emp ? payModeOf(emp) : 'porcentaje';
+    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? 0 : item.pay) + item.tips;
+    const label = mode === 'salario' ? 'salario' : mode === 'otros' ? 'otros' : 'porcentaje';
     return `<div class="stat accent"><span>${esc(item.name)} · ${item.count} · ${label}${item.tips ? ` · propina ${money(item.tips)}` : ''}</span><strong>${money(roundMoney(amount))}</strong></div>`;
   }).join('');
   const waiting = state.sales.filter((sale) => String(sale.date || '') < todayISO()).length;
@@ -1628,19 +1645,21 @@ function paymentModal() {
 
 function accountModal() {
   const emp = state.employees.find((item) => item.id === state.modal.id);
-  const flags = payFlags(emp);
+  const mode = emp ? payModeOf(emp) : 'porcentaje';
+  const picked = mode === 'salario' || mode === 'otros' ? mode : 'porcentaje';
   return `<form class="dialog" data-action="save-employee">
     <h2>${emp ? 'Editar empleado' : 'Nuevo empleado'}</h2>
-    <p class="muted">Elige una de las dos: porcentaje o salario.</p>
+    <p class="muted">Elige una sola: porcentaje, salario u otros.</p>
     <label class="field"><span>Nombre</span><input name="name" maxlength="60" value="${esc(emp?.name || '')}" required></label>
     <label class="field"><span>Usuario</span><input name="username" maxlength="20" value="${esc(emp?.username || '')}" required></label>
     <label class="field"><span>Contraseña</span><input name="password" type="password" autocomplete="new-password" placeholder="${emp ? 'Déjala en blanco para no cambiarla' : 'Mínimo 4 caracteres'}"></label>
     <div class="pay-options">
-      <label><input type="radio" name="payMode" value="porcentaje" ${flags.salary && !flags.percent ? '' : 'checked'}> Porcentaje de las ventas</label>
-      <label><input type="radio" name="payMode" value="salario" ${flags.salary && !flags.percent ? 'checked' : ''}> Salario por día</label>
+      <label><input type="radio" name="payMode" value="porcentaje" ${picked === 'porcentaje' ? 'checked' : ''}> Porcentaje de las ventas</label>
+      <label><input type="radio" name="payMode" value="salario" ${picked === 'salario' ? 'checked' : ''}> Salario por día</label>
+      <label><input type="radio" name="payMode" value="otros" ${picked === 'otros' ? 'checked' : ''}> Otros</label>
     </div>
-    <label class="field" id="pay-percent" ${flags.salary && !flags.percent ? 'hidden' : ''}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
-    <label class="field" id="pay-salary" ${flags.salary && !flags.percent ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
+    <label class="field" id="pay-percent" ${picked === 'porcentaje' ? '' : 'hidden'}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
+    <label class="field" id="pay-salary" ${picked === 'salario' ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
     <label class="check"><input type="checkbox" name="active" ${emp && emp.active === false ? '' : 'checked'}> Puede iniciar sesión</label>
     <p class="form-error" data-form-error hidden></p>
     <div class="dialog-actions">
@@ -2030,6 +2049,7 @@ async function onSubmit(event) {
       if (!draft.lines.length) throw new Error('Elige un servicio.');
       draft.lines.forEach((line) => {
         if (line.sectionId === 'otros' && !String(line.description || '').trim()) throw new Error('Describe lo que se vendió.');
+        if (line.sectionId === 'otros' && String(line.customPrice ?? '').trim() !== '' && !Number.isFinite(parseQty(line.customPrice))) throw new Error('El valor del trabajo no es válido.');
         if (line.sectionId !== 'otros' && !(quoteLine(line).base > 0)) throw new Error('Esa opción todavía no tiene precio.');
         if (line.sectionId === 'venta_llanta' && lineQty(line) === null) throw new Error('La cantidad de llantas tiene que ser un entero de 1 a 30.');
       });
@@ -2067,7 +2087,7 @@ async function onSubmit(event) {
             sectionId: line.sectionId,
             rim: line.rim,
             itemId: line.itemId,
-            customPrice: line.customPrice || '',
+            customPrice: line.sectionId === 'otros' && String(line.customPrice ?? '').trim() !== '' ? parseQty(line.customPrice) : (line.customPrice || ''),
             description: line.description || '',
             qty: line.sectionId === 'venta_llanta' ? lineQty(line) : 1,
           })),
@@ -2157,7 +2177,8 @@ async function onSubmit(event) {
       return;
     }
     if (action === 'save-employee') {
-      const payMode = form.elements.payMode?.value === 'salario' ? 'salario' : 'porcentaje';
+      const payMode = form.elements.payMode?.value;
+      if (payMode !== 'porcentaje' && payMode !== 'salario' && payMode !== 'otros') throw new Error('Elige porcentaje, salario u otros.');
       const payload = {
         name: data.name,
         username: data.username,
@@ -2234,11 +2255,11 @@ function onChange(event) {
     if (label) label.textContent = event.target.value === 'salario' ? 'Salario de la noche' : 'Cuota de la noche';
   }
   if (event.target.name === 'payMode') {
-    const salary = event.target.value === 'salario';
+    const mode = event.target.value;
     const percent = document.getElementById('pay-percent');
     const salaryBox = document.getElementById('pay-salary');
-    if (percent) percent.hidden = salary;
-    if (salaryBox) salaryBox.hidden = !salary;
+    if (percent) percent.hidden = mode !== 'porcentaje';
+    if (salaryBox) salaryBox.hidden = mode !== 'salario';
   }
   if (event.target.id === 'sort') {
     state.sort = event.target.value;
