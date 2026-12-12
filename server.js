@@ -1218,12 +1218,10 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/bootstrap') {
     const user = requireUser(req);
     archiveOldSales().catch((error) => console.error(error.message));
-    if (!db.sheetMonths || !Object.keys(db.sheetMonths).length) {
-      await Promise.race([
-        pullSheetPay().catch((error) => console.error(error.message)),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ]);
-    }
+    await Promise.race([
+      pullSheetPay().catch((error) => console.error(error.message)),
+      new Promise((resolve) => setTimeout(resolve, 20000)),
+    ]);
     return send(res, 200, payloadFor(user));
   }
 

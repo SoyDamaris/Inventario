@@ -908,6 +908,14 @@
     }
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
+      try {
+        const totals = await scriptCall({ action: 'totales' });
+        if (totals && totals.ok && totals.months) {
+          db.sheetMonths = totals.months;
+          db.sheetDays = totals.days || {};
+          remember();
+        }
+      } catch { /* la hoja no contestó; se queda lo último */ }
       archiveOldSales().catch(() => {});
       return payloadFor(requireUser());
     }

@@ -753,15 +753,21 @@ function addPay(base, extra) {
 function payThrough(day) {
   const month = String(day || '').slice(0, 7);
   const end = todayISO();
-  const savedDay = state.sheetDays?.[day];
   const savedMonth = state.sheetMonths?.[month];
-  const dayPending = collectedOf(state.sales.filter((sale) => sale.date === day && (!savedDay || !sale.sheetSynced)));
-  const monthPending = collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end && (!savedMonth || !sale.sheetSynced)));
+  const fromSheet = savedMonth && (savedMonth.yappy != null || savedMonth.efectivo != null);
+  if (fromSheet) {
+    const savedDay = state.sheetDays?.[day] || { yappy: 0, efectivo: 0 };
+    return {
+      day: { yappy: roundMoney(Number(savedDay.yappy) || 0), efectivo: roundMoney(Number(savedDay.efectivo) || 0) },
+      month: { yappy: roundMoney(Number(savedMonth.yappy) || 0), efectivo: roundMoney(Number(savedMonth.efectivo) || 0) },
+      label: 'Todo el mes',
+    };
+  }
   const archived = state.archivedPay?.[month] || { yappy: 0, efectivo: 0 };
   return {
-    day: savedDay ? addPay(savedDay, dayPending) : collectedOf(state.sales.filter((sale) => sale.date === day)),
-    month: savedMonth ? addPay(savedMonth, monthPending) : addPay(archived, collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end))),
-    label: month === end.slice(0, 7) ? 'Hasta hoy' : 'Todo el mes',
+    day: collectedOf(state.sales.filter((sale) => sale.date === day)),
+    month: addPay(archived, collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end))),
+    label: 'Todo el mes',
   };
 }
 

@@ -217,6 +217,19 @@ function round2_(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
 
+function rowDay_(row) {
+  var fecha = row[3];
+  if (Object.prototype.toString.call(fecha) === '[object Date]' && !isNaN(fecha.getTime())) return fecha.getDate();
+  var text = String(fecha || '');
+  var match = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (match) return Number(match[3]);
+  var raw = row[1];
+  if (Object.prototype.toString.call(raw) === '[object Date]' && !isNaN(raw.getTime())) return raw.getDate();
+  var n = Number(raw);
+  if (n >= 1 && n <= 31) return Math.round(n);
+  return 0;
+}
+
 function pagosDe_(text) {
   var box = { yappy: 0, efectivo: 0 };
   var source = String(text || '');
@@ -252,7 +265,7 @@ function totalesLibro_() {
         var limit = now.getMonth() === index ? now.getDate() : 31;
         values.forEach(function(row) {
           if (String(row[15]) === 'Anulada') return;
-          var rowDay = Number(row[1]) || 0;
+          var rowDay = rowDay_(row);
           if (!rowDay || rowDay > limit) return;
           var pay = pagosDe_(row[12]);
           var date = year + '-' + ('0' + (index + 1)).slice(-2) + '-' + ('0' + rowDay).slice(-2);
@@ -327,7 +340,7 @@ function resumenPagos_(sheet) {
   sheet.getRange('E2').setValue('Efectivo').setBackground('#ffffff').setFontColor('#0F0D0E').setFontWeight('bold').setFontSize(16);
   sheet.getRange('B3').setValue('Este día').setFontColor('#6b6566');
   sheet.getRange('C3').setValue(round2_(yappyDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
-  var monthLabel = now.getMonth() === monthIndex ? 'Hasta hoy' : 'Todo el mes';
+  var monthLabel = 'Todo el mes';
   sheet.getRange('B4').setValue(monthLabel).setFontColor('#6b6566');
   sheet.getRange('C4').setValue(round2_(yappyMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
   sheet.getRange('E3').setValue('Este día').setFontColor('#6b6566');
