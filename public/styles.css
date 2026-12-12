@@ -340,6 +340,10 @@ input.stock-input {
 
 .account { border-radius: 16px; padding: 14px; margin-bottom: 8px; }
 .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.night-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.night-choice label { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: white; font-weight: 600; }
+.night-choice input { accent-color: var(--red); width: auto; }
+.night-choice label:has(input:checked) { border-color: var(--red); background: #fff7f7; }
 .pay-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 16px; }
 .pay-split article { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 6px; box-shadow: var(--shadow); }
 .pay-split h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 28px; letter-spacing: -0.03em; }

@@ -12,6 +12,9 @@ function doPost(e) {
   if (data.action === 'resumen') {
     return ContentService.createTextOutput(JSON.stringify(resumenLibro_())).setMimeType(ContentService.MimeType.JSON);
   }
+  if (data.action === 'totales') {
+    return ContentService.createTextOutput(JSON.stringify(totalesLibro_())).setMimeType(ContentService.MimeType.JSON);
+  }
   var removed = quitarPruebas_();
   var folder = folderByName_();
   var touched = {};
@@ -227,6 +230,45 @@ function pagosDe_(text) {
   return box;
 }
 
+function totalesLibro_() {
+  var folder = folderByName_();
+  var year = new Date().getFullYear();
+  var files = folder.getFilesByName('Ventas ' + year);
+  if (!files.hasNext()) return { ok: false, error: 'sin hoja' };
+  var book = SpreadsheetApp.open(files.next());
+  var now = new Date();
+  var months = {};
+  var days = {};
+  MONTHS.forEach(function(name, index) {
+    var sheet = book.getSheetByName(name);
+    var key = year + '-' + ('0' + (index + 1)).slice(-2);
+    var yappy = 0;
+    var efectivo = 0;
+    if (sheet) {
+      var header = headerRow_(sheet);
+      var last = sheet.getLastRow();
+      if (header && last > header) {
+        var values = sheet.getRange(header + 1, 1, last - header, HEADERS.length).getValues();
+        var limit = now.getMonth() === index ? now.getDate() : 31;
+        values.forEach(function(row) {
+          if (String(row[15]) === 'Anulada') return;
+          var rowDay = Number(row[1]) || 0;
+          if (!rowDay || rowDay > limit) return;
+          var pay = pagosDe_(row[12]);
+          var date = year + '-' + ('0' + (index + 1)).slice(-2) + '-' + ('0' + rowDay).slice(-2);
+          if (!days[date]) days[date] = { yappy: 0, efectivo: 0 };
+          days[date].yappy = round2_(days[date].yappy + pay.yappy);
+          days[date].efectivo = round2_(days[date].efectivo + pay.efectivo);
+          yappy += pay.yappy;
+          efectivo += pay.efectivo;
+        });
+      }
+    }
+    months[key] = { yappy: round2_(yappy), efectivo: round2_(efectivo) };
+  });
+  return { ok: true, months: months, days: days };
+}
+
 function resumenLibro_() {
   var folder = folderByName_();
   var files = folder.getFilesByName('Ventas 2026');
@@ -260,6 +302,7 @@ function resumenPagos_(sheet) {
       if (String(row[15]) === 'Anulada') return;
       var rowDay = Number(row[1]) || 0;
       if (rowDay > latest) latest = rowDay;
+      if (now.getMonth() === monthIndex && rowDay > now.getDate()) return;
       var pay = pagosDe_(row[12]);
       yappyMonth += pay.yappy;
       cashMonth += pay.efectivo;
@@ -284,11 +327,12 @@ function resumenPagos_(sheet) {
   sheet.getRange('E2').setValue('Efectivo').setBackground('#ffffff').setFontColor('#0F0D0E').setFontWeight('bold').setFontSize(16);
   sheet.getRange('B3').setValue('Este día').setFontColor('#6b6566');
   sheet.getRange('C3').setValue(round2_(yappyDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
-  sheet.getRange('B4').setValue('Todo el mes').setFontColor('#6b6566');
+  var monthLabel = now.getMonth() === monthIndex ? 'Hasta hoy' : 'Todo el mes';
+  sheet.getRange('B4').setValue(monthLabel).setFontColor('#6b6566');
   sheet.getRange('C4').setValue(round2_(yappyMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
   sheet.getRange('E3').setValue('Este día').setFontColor('#6b6566');
   sheet.getRange('F3').setValue(round2_(cashDay)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
-  sheet.getRange('E4').setValue('Todo el mes').setFontColor('#6b6566');
+  sheet.getRange('E4').setValue(monthLabel).setFontColor('#6b6566');
   sheet.getRange('F4').setValue(round2_(cashMonth)).setNumberFormat('"$"#,##0.00').setFontWeight('bold').setFontSize(14).setHorizontalAlignment('right');
   sheet.getRange('B2:C4').setBackground('#fff7f7').setBorder(true, true, true, true, true, true, '#f0c2c4', line);
   sheet.getRange('E2:F4').setBackground('#ffffff').setBorder(true, true, true, true, true, true, '#e4dfdf', line);

@@ -364,6 +364,9 @@ function apply(data) {
   state.sales = data.sales || [];
   state.payments = data.payments || [];
   state.movements = data.movements || [];
+  state.sheetMonths = data.sheetMonths || {};
+  state.sheetDays = data.sheetDays || {};
+  state.archivedPay = data.archivedPay || {};
   state.catalogDraft = null;
 }
 
@@ -731,20 +734,40 @@ function collectedOf(sales) {
   return { yappy: roundMoney(box.yappy), efectivo: roundMoney(box.efectivo) };
 }
 
-function paySplit(day) {
+function addPay(base, extra) {
+  return {
+    yappy: roundMoney((Number(base?.yappy) || 0) + (Number(extra?.yappy) || 0)),
+    efectivo: roundMoney((Number(base?.efectivo) || 0) + (Number(extra?.efectivo) || 0)),
+  };
+}
+
+function payThrough(day) {
   const month = String(day || '').slice(0, 7);
-  const today = collectedOf(state.sales.filter((sale) => sale.date === day));
-  const all = collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month));
+  const end = todayISO();
+  const savedDay = state.sheetDays?.[day];
+  const savedMonth = state.sheetMonths?.[month];
+  const dayPending = collectedOf(state.sales.filter((sale) => sale.date === day && (!savedDay || !sale.sheetSynced)));
+  const monthPending = collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end && (!savedMonth || !sale.sheetSynced)));
+  const archived = state.archivedPay?.[month] || { yappy: 0, efectivo: 0 };
+  return {
+    day: savedDay ? addPay(savedDay, dayPending) : collectedOf(state.sales.filter((sale) => sale.date === day)),
+    month: savedMonth ? addPay(savedMonth, monthPending) : addPay(archived, collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end))),
+    label: month === end.slice(0, 7) ? 'Hasta hoy' : 'Todo el mes',
+  };
+}
+
+function paySplit(day) {
+  const box = payThrough(day);
   return `<section class="pay-split">
     <article>
       <h3>Yappy</h3>
-      <div><span>Este día</span><strong>${money(today.yappy)}</strong></div>
-      <div><span>Todo el mes</span><strong>${money(all.yappy)}</strong></div>
+      <div><span>Este día</span><strong>${money(box.day.yappy)}</strong></div>
+      <div><span>${box.label}</span><strong>${money(box.month.yappy)}</strong></div>
     </article>
     <article>
       <h3>Efectivo</h3>
-      <div><span>Este día</span><strong>${money(today.efectivo)}</strong></div>
-      <div><span>Todo el mes</span><strong>${money(all.efectivo)}</strong></div>
+      <div><span>Este día</span><strong>${money(box.day.efectivo)}</strong></div>
+      <div><span>${box.label}</span><strong>${money(box.month.efectivo)}</strong></div>
     </article>
   </section>`;
 }
@@ -759,10 +782,12 @@ function nightResult(duty) {
   const left = roundMoney(Math.max(0, quota - sold));
   if (quota > 0 && sold + 0.009 >= quota) return { key: 'met', sold, quota, left: 0, label: 'Llegó a la cuota' };
   if (sold <= 0 && duty.date < todayISO()) return { key: 'miss', sold, quota, left, label: 'No fue' };
+  if (!(quota > 0)) return { key: 'off', sold, quota, left: 0, label: 'Sin cuota' };
   return { key: 'miss', sold, quota, left, label: 'No llegó a la cuota' };
 }
 
 function nightDetail(result) {
+  if (result.label === 'Sin cuota') return result.sold > 0 ? `Vendió ${money(result.sold)}.` : 'Esta noche no tiene cuota.';
   if (result.key === 'met') return `Vendió ${money(result.sold)} de ${money(result.quota)}.`;
   if (result.sold <= 0 && result.label === 'No fue') return 'No registró ventas esa noche.';
   if (result.sold <= 0) return `La cuota es ${money(result.quota)}. Aún van ${money(0)}.`;
@@ -779,7 +804,7 @@ function nightCard(duty) {
       <div>
         <h3>${esc(name)}</h3>
         <p class="night-tag">Turno de la noche · ${esc(name)}</p>
-        <p>Cuota ${money(result.quota)}${Number(duty.salary) > 0 ? ` · Salario de la noche ${money(duty.salary)}` : ''} · Noche del ${esc(formatDate(duty.date))}</p>
+        <p>${[result.quota > 0 ? `Cuota ${money(result.quota)}` : '', Number(duty.salary) > 0 ? `Salario de la noche ${money(duty.salary)}` : '', `Noche del ${esc(formatDate(duty.date))}`].filter(Boolean).join(' · ')}</p>
       </div>
       <span class="badge ${result.key}">${result.label}</span>
     </div>
@@ -788,10 +813,7 @@ function nightCard(duty) {
     ${result.label === 'No fue' && duty.coverEmployeeId ? `<p class="quota-detail">Se le pagan ${money(duty.coverAmount)} a ${esc(state.employees.find((item) => item.id === duty.coverEmployeeId)?.name || duty.coverEmployeeName || 'un trabajador del día')}.</p>` : ''}
     ${result.label === 'No fue' && manager ? coverForm(duty) : ''}
     ${manager ? `<form class="quota-edit" data-action="save-night-quota" data-id="${esc(duty.id)}">
-      <div class="split">
-        <label class="field"><span>Cambiar cuota</span><input name="quota" inputmode="decimal" value="${esc(duty.quota)}" required></label>
-        <label class="field"><span>Salario de la noche</span><input name="salary" inputmode="decimal" value="${esc(duty.salary || '')}" required></label>
-      </div>
+      ${nightPick(duty)}
       <div class="inline-actions">
         <button class="btn small" type="submit">Guardar</button>
         <button class="btn danger small" type="button" data-action="delete-night" data-id="${esc(duty.id)}">Quitar</button>
@@ -822,11 +844,8 @@ function nightPage() {
   const mine = duties.find((item) => item.employeeId === state.user.id) || (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   const form = manager
     ? `<form class="sale-section" data-action="save-night">
-        <div class="split">
-          <label class="field"><span>Quién trabaja</span><select name="employeeId" required>${options}</select></label>
-          <label class="field"><span>Cuota de la noche</span><input name="quota" inputmode="decimal" placeholder="25" required></label>
-        </div>
-        <label class="field"><span>Salario de la noche</span><input name="salary" inputmode="decimal" placeholder="20" required></label>
+        <label class="field"><span>Quién trabaja</span><select name="employeeId" required>${options}</select></label>
+        ${nightPick()}
         <button class="btn" type="submit">Guardar noche</button>
       </form>`
     : `<form class="sale-section" data-action="save-night-profile">
@@ -838,7 +857,7 @@ function nightPage() {
       </form>`;
   const list = duties.length ? duties.map(nightCard).join('') : '<div class="empty">Esta noche no hay nadie anotado.</div>';
   const mineCover = manager ? '' : coverNotice(state.user.id, state.day);
-  return `<p class="lead">${manager ? 'Elige el día, quién trabaja, la cuota y el salario de esa noche. Las dos cosas se guardan juntas.' : 'Aquí ves si llegaste a la cuota de la noche y el salario de esa noche. Tus ventas con el turno Noche son las que cuentan.'}</p>
+  return `<p class="lead">${manager ? 'Elige el día, quién trabaja, y una sola cosa: la cuota o el salario.' : 'Aquí ves si llegaste a la cuota de la noche y el salario de esa noche. Tus ventas con el turno Noche son las que cuentan.'}</p>
     <div class="section-head"><h2>${esc(dayName(state.day))}</h2>${daySelect()}</div>
     ${form}
     ${mineCover}
@@ -1354,8 +1373,8 @@ function salesRegister() {
     ${sheetNote}
     <section class="strip">
       <div><span>Total del día</span><strong>${money(dayTotal)}</strong></div>
-      <div><span>Yappy</span><strong>${money(dayPay.yappy)}</strong></div>
-      <div><span>Efectivo</span><strong>${money(dayPay.efectivo)}</strong></div>
+      <div><span>Yappy</span><strong>${money(payThrough(state.day).day.yappy)}</strong></div>
+      <div><span>Efectivo</span><strong>${money(payThrough(state.day).day.efectivo)}</strong></div>
       <div><span>Pago a empleados</span><strong>${money(payTotal)}</strong></div>
       <div><span>Propinas</span><strong>${money(tipsTotal)}</strong></div>
     </section>
@@ -1680,6 +1699,24 @@ function requireQty(value, label) {
     throw error;
   }
   return n;
+}
+
+function nightPick(duty) {
+  const salary = !(Number(duty?.quota) > 0) && Number(duty?.salary) > 0;
+  const amount = salary ? duty.salary : (Number(duty?.quota) > 0 ? duty.quota : '');
+  return `<div class="night-choice">
+      <label><input type="radio" name="nightMode" value="cuota" ${salary ? '' : 'checked'}> Cuota</label>
+      <label><input type="radio" name="nightMode" value="salario" ${salary ? 'checked' : ''}> Salario</label>
+    </div>
+    <label class="field"><span data-night-label>${salary ? 'Salario de la noche' : 'Cuota de la noche'}</span><input name="amount" inputmode="decimal" value="${amount === '' ? '' : esc(amount)}" required></label>`;
+}
+
+function nightAmounts(data) {
+  const salary = data.nightMode === 'salario';
+  const label = salary ? 'El salario de la noche' : 'La cuota';
+  const amount = requireQty(data.amount, label);
+  if (!(amount > 0)) throw new Error(salary ? 'Escribe el salario de la noche.' : 'Escribe la cuota de la noche.');
+  return salary ? { quota: 0, salary: amount } : { quota: amount, salary: 0 };
 }
 
 async function onClick(event) {
@@ -2053,8 +2090,7 @@ async function onSubmit(event) {
         body: {
           employeeId: data.employeeId,
           date: state.day,
-          quota: requireQty(data.quota, 'La cuota'),
-          salary: requireQty(data.salary, 'El salario de la noche'),
+          ...nightAmounts(data),
         },
       });
       await refresh();
@@ -2064,7 +2100,7 @@ async function onSubmit(event) {
     if (action === 'save-night-quota') {
       await api(`/api/night-duties/${form.dataset.id}`, {
         method: 'PUT',
-        body: { quota: requireQty(data.quota, 'La cuota'), salary: requireQty(data.salary, 'El salario de la noche') },
+        body: nightAmounts(data),
       });
       await refresh();
       showToast('Cuota actualizada.');
@@ -2191,6 +2227,10 @@ function onChange(event) {
   if (event.target.id === 'day') {
     state.day = event.target.value || todayISO();
     render();
+  }
+  if (event.target.name === 'nightMode') {
+    const label = event.target.closest('form')?.querySelector('[data-night-label]');
+    if (label) label.textContent = event.target.value === 'salario' ? 'Salario de la noche' : 'Cuota de la noche';
   }
   if (event.target.name === 'payMode') {
     const salary = event.target.value === 'salario';

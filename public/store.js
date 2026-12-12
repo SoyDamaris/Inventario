@@ -89,6 +89,15 @@
     return Math.round(n * 100) / 100;
   }
 
+  function nightMoney(value, label) {
+    if (value === undefined || value === null || String(value).trim() === '' || Number(value) === 0) return 0;
+    return cleanNumber(value, { min: 0.01, label });
+  }
+
+  function requireOneNight(quota, salary) {
+    if ((quota > 0) === (salary > 0)) fail(400, 'Elige la cuota o el salario, una sola.');
+  }
+
   function cleanDate(value) {
     const date = String(value || '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail(400, 'La fecha no es válida.');
@@ -373,6 +382,9 @@
     if (!(Number(data.settings.nightAbsentPay) > 0)) data.settings.nightAbsentPay = 20;
     data.nightDuties ||= [];
     data.sales ||= [];
+    data.sheetMonths ||= {};
+    data.sheetDays ||= {};
+    data.archivedPay ||= {};
     data.payments ||= [];
     data.movements ||= [];
     data.revision = Number(data.revision) || 0;
@@ -549,6 +561,9 @@
       shifts: db.shifts.filter((item) => isManager || item.employeeId === user.id),
       nightDuties: (db.nightDuties || []).filter((item) => isManager || item.employeeId === user.id || item.coverEmployeeId === user.id),
       sales: db.sales.filter((item) => isManager || item.employeeId === user.id),
+      sheetMonths: db.sheetMonths || {},
+      sheetDays: db.sheetDays || {},
+      archivedPay: db.archivedPay || {},
       payments: db.payments.filter((item) => isManager || item.employeeId === user.id),
       movements: db.movements.filter((item) => isManager || item.userId === user.id).slice(-80).reverse(),
     };
@@ -844,8 +859,32 @@
       if (!ok) return;
       pending.forEach((sale) => { sale.sheetSynced = true; });
     }
-    const todayStr = today();
-    db.sales = db.sales.filter((sale) => !sale.sheetSynced || String(sale.date || '') >= todayStr);
+    const month = today().slice(0, 7);
+    const kept = [];
+    db.archivedPay ||= {};
+    db.sales.forEach((sale) => {
+      if (!sale.sheetSynced || String(sale.date || '').slice(0, 7) === month) {
+        kept.push(sale);
+        return;
+      }
+      if (!sale.voided) {
+        const key = String(sale.date || '').slice(0, 7);
+        const box = db.archivedPay[key] || { yappy: 0, efectivo: 0 };
+        (sale.payments || []).forEach((pay) => {
+          const method = pay.method === 'yape' ? 'yappy' : pay.method;
+          if (method === 'yappy' || method === 'efectivo') box[method] = Math.round((box[method] + (Number(pay.amount) || 0)) * 100) / 100;
+        });
+        db.archivedPay[key] = box;
+      }
+    });
+    db.sales = kept;
+    try {
+      const totals = await scriptCall({ action: 'totales' });
+      if (totals && totals.ok && totals.months) {
+        db.sheetMonths = totals.months;
+        db.sheetDays = totals.days || {};
+      }
+    } catch { /* el mes sigue sumando con las ventas que quedan */ }
     await save();
   }
 
@@ -1182,8 +1221,9 @@
       requireUser('gerente');
       const employee = findEmployee(body.employeeId);
       const date = cleanDate(body.date || today());
-      const quota = cleanNumber(body.quota, { min: 0.01, label: 'La cuota' });
-      const salary = cleanNumber(body.salary, { min: 0.01, label: 'El salario de la noche' });
+      const quota = nightMoney(body.quota, 'La cuota');
+      const salary = nightMoney(body.salary, 'El salario de la noche');
+      requireOneNight(quota, salary);
       db.nightDuties ||= [];
       let duty = db.nightDuties.find((item) => item.employeeId === employee.id && item.date === date);
       if (duty) {
@@ -1216,8 +1256,9 @@
         if (user.role !== 'gerente') fail(403, 'No tienes permiso para esto.');
         db.nightDuties = db.nightDuties.filter((item) => item.id !== duty.id);
       } else if (user.role === 'gerente') {
-        if (body.quota !== undefined && body.quota !== '') duty.quota = cleanNumber(body.quota, { min: 0.01, label: 'La cuota' });
-        if (body.salary !== undefined && body.salary !== '') duty.salary = cleanNumber(body.salary, { min: 0.01, label: 'El salario de la noche' });
+        if ('quota' in body) duty.quota = nightMoney(body.quota, 'La cuota');
+        if ('salary' in body) duty.salary = nightMoney(body.salary, 'El salario de la noche');
+        if ('quota' in body || 'salary' in body) requireOneNight(Number(duty.quota) || 0, Number(duty.salary) || 0);
         if ('note' in body) duty.note = cleanText(body.note, 200);
         if ('coverEmployeeId' in body) applyNightCover(duty, body);
         const employee = db.users.find((item) => item.id === duty.employeeId);

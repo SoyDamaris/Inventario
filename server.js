@@ -132,6 +132,15 @@ function cleanNumber(value, { min = 0, max = 1000000000, decimals = 2, label }) 
   return Math.round(n * factor) / factor;
 }
 
+function nightMoney(value, label) {
+  if (value === undefined || value === null || String(value).trim() === '' || Number(value) === 0) return 0;
+  return cleanNumber(value, { min: 0.01, max: 1000000000, label });
+}
+
+function requireOneNight(quota, salary) {
+  if ((quota > 0) === (salary > 0)) throw httpError(400, 'Elige la cuota o el salario, una sola.');
+}
+
 function cleanDate(value) {
   const date = String(value || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw httpError(400, 'La fecha no es válida.');
@@ -401,6 +410,9 @@ function ensure() {
   db.shifts ||= [];
   db.nightDuties ||= [];
   db.sales ||= [];
+  db.sheetMonths ||= {};
+  db.sheetDays ||= {};
+  db.archivedPay ||= {};
   db.payments ||= [];
   db.movements ||= [];
 }
@@ -763,6 +775,9 @@ function payloadFor(user) {
     shifts: db.shifts.filter((item) => isManager || item.employeeId === user.id),
     nightDuties: (db.nightDuties || []).filter((item) => isManager || item.employeeId === user.id || item.coverEmployeeId === user.id),
     sales: db.sales.filter((item) => isManager || item.employeeId === user.id),
+    sheetMonths: db.sheetMonths || {},
+    sheetDays: db.sheetDays || {},
+    archivedPay: db.archivedPay || {},
     payments: db.payments.filter((item) => isManager || item.employeeId === user.id),
     movements: db.movements.filter((item) => isManager || item.userId === user.id).slice(-80).reverse(),
   };
@@ -1119,6 +1134,29 @@ async function pushSales(sales) {
   return sheetAccepted(response);
 }
 
+function rememberSale(sale) {
+  if (!sale || sale.voided) return;
+  const month = String(sale.date || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) return;
+  db.archivedPay ||= {};
+  const box = db.archivedPay[month] || { yappy: 0, efectivo: 0 };
+  (sale.payments || []).forEach((pay) => {
+    const method = pay.method === 'yape' ? 'yappy' : pay.method;
+    if (method !== 'yappy' && method !== 'efectivo') return;
+    box[method] = Math.round((box[method] + (Number(pay.amount) || 0)) * 100) / 100;
+  });
+  db.archivedPay[month] = box;
+}
+
+async function pullSheetPay() {
+  const data = await scriptData({ action: 'totales' });
+  if (!data || !data.ok || !data.months) return false;
+  db.sheetMonths = data.months;
+  db.sheetDays = data.days || {};
+  persistSync();
+  return true;
+}
+
 async function archiveOldSalesNow() {
   const pending = db.sales.filter((sale) => !sale.sheetSynced);
   let changed = false;
@@ -1128,13 +1166,19 @@ async function archiveOldSalesNow() {
     pending.forEach((sale) => { sale.sheetSynced = true; });
     changed = true;
   }
-  const todayStr = today();
-  const kept = db.sales.filter((sale) => !sale.sheetSynced || String(sale.date || '') >= todayStr);
-  if (kept.length !== db.sales.length) {
-    db.sales = kept;
-    changed = true;
-  }
+  const month = today().slice(0, 7);
+  const kept = [];
+  db.sales.forEach((sale) => {
+    const keep = !sale.sheetSynced || String(sale.date || '').slice(0, 7) === month;
+    if (keep) kept.push(sale);
+    else {
+      rememberSale(sale);
+      changed = true;
+    }
+  });
+  if (kept.length !== db.sales.length) db.sales = kept;
   if (changed) await persist();
+  await pullSheetPay().catch((error) => console.error(error.message));
 }
 
 async function handleApi(req, res, pathname) {
@@ -1172,6 +1216,12 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/bootstrap') {
     const user = requireUser(req);
     archiveOldSales().catch((error) => console.error(error.message));
+    if (!db.sheetMonths || !Object.keys(db.sheetMonths).length) {
+      await Promise.race([
+        pullSheetPay().catch((error) => console.error(error.message)),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
     return send(res, 200, payloadFor(user));
   }
 
@@ -1424,8 +1474,9 @@ async function handleApi(req, res, pathname) {
     const user = requireUser(req, 'gerente');
     const employee = findEmployee(body.employeeId);
     const date = cleanDate(body.date || today());
-    const quota = cleanNumber(body.quota, { min: 0.01, max: 1000000000, label: 'La cuota' });
-    const salary = cleanNumber(body.salary, { min: 0.01, max: 1000000000, label: 'El salario de la noche' });
+    const quota = nightMoney(body.quota, 'La cuota');
+    const salary = nightMoney(body.salary, 'El salario de la noche');
+    requireOneNight(quota, salary);
     db.nightDuties ||= [];
     let duty = db.nightDuties.find((item) => item.employeeId === employee.id && item.date === date);
     if (duty) {
@@ -1458,8 +1509,9 @@ async function handleApi(req, res, pathname) {
       if (user.role !== 'gerente') throw httpError(403, 'No tienes permiso para esto.');
       db.nightDuties = db.nightDuties.filter((item) => item.id !== duty.id);
     } else if (user.role === 'gerente') {
-      if (body.quota !== undefined && body.quota !== '') duty.quota = cleanNumber(body.quota, { min: 0.01, max: 1000000000, label: 'La cuota' });
-      if (body.salary !== undefined && body.salary !== '') duty.salary = cleanNumber(body.salary, { min: 0.01, max: 1000000000, label: 'El salario de la noche' });
+      if ('quota' in body) duty.quota = nightMoney(body.quota, 'La cuota');
+      if ('salary' in body) duty.salary = nightMoney(body.salary, 'El salario de la noche');
+      if ('quota' in body || 'salary' in body) requireOneNight(Number(duty.quota) || 0, Number(duty.salary) || 0);
       if ('note' in body) duty.note = cleanText(body.note, 200);
       if ('coverEmployeeId' in body) applyNightCover(duty, body);
       const employee = db.users.find((item) => item.id === duty.employeeId);
