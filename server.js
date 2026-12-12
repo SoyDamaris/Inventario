@@ -51,7 +51,7 @@ const SECTION_DEFS = [
   },
   {
     id: 'lujo',
-    name: 'Rims de lujo',
+    name: 'Rines de lujo',
     kind: 'rims',
     rims: ['14', '15', '16', '17', '18', '19', '20'],
     prices: { 14: 7, 15: 7, 16: 10, 17: 10, 18: 10, 19: 10, 20: 10 },
@@ -117,6 +117,36 @@ function daysAgo(n) {
 
 function roundMoney(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+function sayRin(value) {
+  return String(value ?? '')
+    .replace(/rims/gi, (word) => (word[0] === 'r' ? 'rines' : 'Rines'))
+    .replace(/rim(?=\d|\b)/gi, (word) => (word[0] === 'r' ? 'rin' : 'Rin'));
+}
+
+function renameField(object, key) {
+  if (!object || typeof object[key] !== 'string') return false;
+  const next = sayRin(object[key]);
+  if (next === object[key]) return false;
+  object[key] = next;
+  return true;
+}
+
+function renameStoredRims(data) {
+  let changed = false;
+  (data.products || []).forEach((product) => {
+    ['name', 'description', 'category', 'note'].forEach((key) => { if (renameField(product, key)) changed = true; });
+  });
+  (data.movements || []).forEach((item) => {
+    ['productName', 'note'].forEach((key) => { if (renameField(item, key)) changed = true; });
+  });
+  (data.sales || []).forEach((sale) => {
+    ['serviceName', 'productName', 'description'].forEach((key) => { if (renameField(sale, key)) changed = true; });
+    (sale.lines || []).forEach((line) => { if (renameField(line, 'title')) changed = true; });
+  });
+  (data.settings?.catalog?.sections || []).forEach((section) => { if (renameField(section, 'name')) changed = true; });
+  return changed;
 }
 
 function cleanText(value, max) {
@@ -418,6 +448,7 @@ function ensure() {
   db.archivedPay ||= {};
   db.payments ||= [];
   db.movements ||= [];
+  if (renameStoredRims(db)) persistSync();
 }
 
 function load() {
@@ -697,7 +728,7 @@ function catalogFromBody(body) {
         const prices = {};
         def.rims.forEach((rim) => {
           const raw = current.prices ? current.prices[rim] : def.prices[rim];
-          prices[rim] = cleanNumber(raw || 0, { min: 0, max: 1000000000, label: `El precio del Rim ${rim}` });
+          prices[rim] = cleanNumber(raw || 0, { min: 0, max: 1000000000, label: `El precio del Rin ${rim}` });
         });
         const extras = (def.extras || []).map((extra) => {
           const saved = (current.extras || []).find((item) => item.id === extra.id) || {};
@@ -1074,9 +1105,9 @@ function linePrice(catalog, line) {
       return { sectionId, title: `${section.name} · ${extraOption.name}`, price: Number(extraOption.price) || 0, rim, description: '', itemId: '', qty: 1 };
     }
     if ((section.rims || []).includes(rim)) {
-      return { sectionId, title: `${section.name} · Rim ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
+      return { sectionId, title: `${section.name} · Rin ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
     }
-    throw httpError(400, 'Elige el Rim.');
+    throw httpError(400, 'Elige el Rin.');
   }
   const item = (section.items || []).find((entry) => entry.id === String(line.itemId || ''));
   if (!item) throw httpError(400, 'Elige la llanta.');
@@ -1090,7 +1121,7 @@ function sheetSale(sale) {
   const time = sale.createdAt ? new Date(sale.createdAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '';
   const payment = Array.isArray(sale.payments) ? sale.payments.map((item) => `${PAY_LABEL[item.method] || item.method} ${item.amount}`).join(' + ') : '';
   const rim = String(sale.rim || '').split(',').map((item) => item.trim()).filter(Boolean).map((item) => (
-    /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvulas' : '')
+    /^\d+$/.test(item) ? `Rin ${item}` : (item === 'valvula' ? 'Válvulas' : '')
   )).filter(Boolean).join(', ');
   const parts = String(sale.date || '').split('-').map(Number);
   const weekday = parts[0] && parts[1] && parts[2]
@@ -1102,7 +1133,7 @@ function sheetSale(sale) {
     weekday,
     time,
     employeeName: sale.employeeName || '',
-    serviceName: sale.serviceName || '',
+    serviceName: sayRin(sale.serviceName || ''),
     rim,
     extraPatches: sale.extraPatches || 0,
     extraValves: sale.extraValves || 0,

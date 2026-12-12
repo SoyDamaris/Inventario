@@ -50,6 +50,12 @@ function todayISO() {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
 }
 
+function sayRin(value) {
+  return String(value ?? '')
+    .replace(/rims/gi, (word) => (word[0] === 'r' ? 'rines' : 'Rines'))
+    .replace(/rim(?=\d|\b)/gi, (word) => (word[0] === 'r' ? 'rin' : 'Rin'));
+}
+
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;',
@@ -171,7 +177,7 @@ function icon(name) {
 function photo(product, size) {
   const src = safeImage(product.image);
   const style = src ? '' : ` style="background:${tint(product.name)}"`;
-  const inner = src ? `<img alt="${esc(product.name)}" src="${src}">` : `<span>${esc(initials(product.name))}</span>`;
+  const inner = src ? `<img alt="${esc(sayRin(product.name))}" src="${src}">` : `<span>${esc(initials(sayRin(product.name)))}</span>`;
   return `<div class="photo ${size || ''}"${style}>${inner}</div>`;
 }
 
@@ -271,10 +277,10 @@ function owedText(owed) {
 
 function movementText(item) {
   const who = esc(item.userName || 'Alguien');
-  const name = esc(item.productName || 'un producto');
+  const name = esc(sayRin(item.productName || 'un producto'));
   if (item.type === 'venta') return `${who} vendió ${qty(item.quantity)} de ${name}`;
   if (item.type === 'ajuste') {
-    const note = item.note ? ` ${esc(item.note)}` : '';
+    const note = item.note ? ` ${esc(sayRin(item.note))}` : '';
     return `${who} ajustó ${name}: ${qty(item.previous)} → ${qty(item.next)}.${note}`;
   }
   if (item.type === 'alta') return `${who} agregó ${name}`;
@@ -288,7 +294,7 @@ function fold(value) {
 }
 
 function categoryName(product) {
-  return String(product.category || '').trim() || 'Sin categoría';
+  return sayRin(String(product.category || '').trim()) || 'Sin categoría';
 }
 
 function compareName(a, b) {
@@ -553,7 +559,7 @@ function alertRow(product) {
   const status = statusOf(product);
   return `<button class="alert" type="button" data-action="go-filter" data-filter="${status.key}">
     ${photo(product, 'sm')}
-    <span><strong>${esc(product.name)}</strong><small>${esc(product.note || product.description || 'Sin nota')}</small></span>
+    <span><strong>${esc(sayRin(product.name))}</strong><small>${esc(sayRin(product.note || product.description || 'Sin nota'))}</small></span>
     <em class="badge ${status.key}">${status.label} · ${qty(product.stock)}</em>
   </button>`;
 }
@@ -597,20 +603,20 @@ function inventory() {
   const rows = products.map((product) => {
     const status = statusOf(product);
     return `<tr>
-      <td data-label="Producto"><strong>${esc(product.name)}</strong></td>
+      <td data-label="Producto"><strong>${esc(sayRin(product.name))}</strong></td>
       <td data-label="Categoría">${esc(categoryName(product))}</td>
       <td data-label="Precio">${money(product.price)}</td>
       <td data-label="Existencia">
         <form data-action="save-stock" data-id="${esc(product.id)}">
           <div class="stock-cell">
-            <input name="stock" inputmode="decimal" value="${esc(product.stock)}" aria-label="Existencia de ${esc(product.name)}">
+            <input name="stock" inputmode="decimal" value="${esc(product.stock)}" aria-label="Existencia de ${esc(sayRin(product.name))}">
             <button class="btn small" type="submit">Guardar</button>
           </div>
           <input type="hidden" name="note" value="${esc(product.note || '')}">
         </form>
       </td>
       <td data-label="Estado"><span class="badge ${status.key}">${status.label}</span></td>
-      <td data-label="Nota">${esc(product.note || product.description || '—')}</td>
+      <td data-label="Nota">${esc(sayRin(product.note || product.description || '—'))}</td>
       <td class="actions" data-label="Acciones">
         <button class="btn ghost small" type="button" data-action="edit-product" data-id="${esc(product.id)}">Editar</button>
         <button class="btn danger small" type="button" data-action="delete-product" data-id="${esc(product.id)}">Quitar</button>
@@ -650,7 +656,7 @@ function employeeStrip() {
 function productCard(product) {
   const status = statusOf(product);
   const manager = state.user.role === 'gerente';
-  const description = product.description || '';
+  const description = sayRin(product.description || '');
   const long = description.length > 110;
   const open = state.expandedId === product.id;
   const shown = !description ? '' : (open || !long ? description : `${description.slice(0, 110)}…`);
@@ -658,14 +664,14 @@ function productCard(product) {
     <div class="card-id">
       ${photo(product, 'thumb')}
       <div class="card-copy">
-        <h3>${esc(product.name)}</h3>
+        <h3>${esc(sayRin(product.name))}</h3>
         <p class="price">${money(product.price)} · ${qty(product.stock)} en existencia</p>
         <span class="badge ${status.key}">${status.label}</span>
       </div>
     </div>
     ${shown ? `<p class="desc">${esc(shown)}</p>` : ''}
     ${long ? `<button class="link" type="button" data-action="expand" data-id="${esc(product.id)}">${open ? 'Ver menos' : 'Ver más'}</button>` : ''}
-    ${product.note ? `<p class="faltante">${esc(product.note)}</p>` : ''}
+    ${product.note ? `<p class="faltante">${esc(sayRin(product.note))}</p>` : ''}
     <form data-action="save-stock" data-id="${esc(product.id)}">
       <div class="stockline">
         <button class="step" type="button" data-action="bump" data-id="${esc(product.id)}" data-delta="-1" aria-label="Quitar uno">−</button>
@@ -673,7 +679,7 @@ function productCard(product) {
         <button class="step" type="button" data-action="bump" data-id="${esc(product.id)}" data-delta="1" aria-label="Sumar uno">+</button>
         <button class="btn small" type="submit">Guardar</button>
       </div>
-      <input name="note" maxlength="200" placeholder="Qué falta o qué llegó" value="${esc(product.note || '')}">
+      <input name="note" maxlength="200" placeholder="Qué falta o qué llegó" value="${esc(sayRin(product.note || ''))}">
     </form>
     <p class="meta">Aviso si queda en ${qty(product.minStock)} o menos.${product.updatedByName ? ` Actualizó ${esc(product.updatedByName)}.` : ''}</p>
     <div class="card-actions">
@@ -936,7 +942,7 @@ function employeeDetail(emp, month) {
   const sales = [...month.allSales].sort(byDateDesc);
   return `<div class="detail">
     <h3>Ventas del día</h3>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}${sale.payMode === 'salario' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${sale.payMode === 'salario' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
   </div>`;
 }
 
@@ -966,7 +972,7 @@ function accounts() {
         <label class="field"><span>Moneda</span><select name="currency">${['COP', 'MXN', 'USD', 'EUR', 'PEN', 'ARS', 'CLP'].map((code) => `<option ${code === state.settings.currency ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
       </div>
       <div class="section-head"><h2>Precios del registro de ventas</h2></div>
-      <p class="lead">Cada Rim tiene su precio. En cualquier venta, cada parche y cada válvula extra suman ${money(2)}.</p>
+      <p class="lead">Cada Rin tiene su precio. En cualquier venta, cada parche y cada válvula extra suman ${money(2)}.</p>
       ${catalogPriceEditor()}
       <button class="btn" type="submit">Guardar negocio</button>
     </form>
@@ -997,7 +1003,7 @@ function commissionsPage() {
       ${day.tires > 0 ? `<div class="stat"><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
     </div>
     <div class="section-head"><h2>Ventas del día</h2>${daySelect()}</div>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sale.productName)} × ${qty(sale.quantity)}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
 }
 
 const METHOD_LABEL = { yappy: 'Yappy', yape: 'Yappy', efectivo: 'Efectivo', transferencia: 'Transferencia' };
@@ -1046,7 +1052,7 @@ function quoteSelection(draft) {
   if (section.kind === 'rims') {
     const extraOption = (section.extras || []).find((item) => item.id === draft.rim);
     if (extraOption) return finish(`${section.name} · ${extraOption.name}`, Number(extraOption.price) || 0);
-    return finish(`${section.name} · Rim ${draft.rim}`, Number(section.prices?.[draft.rim]) || 0);
+    return finish(`${section.name} · Rin ${draft.rim}`, Number(section.prices?.[draft.rim]) || 0);
   }
   if (section.kind === 'single') return finish(section.name, Number(section.price) || 0);
   const item = (section.items || []).find((entry) => entry.id === draft.itemId);
@@ -1133,7 +1139,7 @@ function serviceChoices() {
     if (section.kind === 'rims') {
       (section.rims || []).forEach((rim) => {
         const price = Number(section.prices?.[rim]) || 0;
-        if (price > 0) options.push({ value: `${section.id}|${rim}|`, label: `${section.name} · Rim ${rim} · ${money(price)}` });
+        if (price > 0) options.push({ value: `${section.id}|${rim}|`, label: `${section.name} · Rin ${rim} · ${money(price)}` });
       });
       (section.extras || []).forEach((extra) => {
         const price = Number(extra.price) || 0;
@@ -1194,13 +1200,13 @@ function catalogPriceEditor() {
   return (catalog().sections || []).filter((section) => section.kind === 'rims' || section.kind === 'single').map((section) => {
     let fields = '';
     if (section.kind === 'rims') {
-      const rims = (section.rims || []).map((rim) => `<label class="field"><span>Rim ${rim}</span><input name="rim-${section.id}-${rim}" inputmode="decimal" value="${section.prices?.[rim] ? esc(section.prices[rim]) : ''}" placeholder="0"></label>`).join('');
+      const rims = (section.rims || []).map((rim) => `<label class="field"><span>Rin ${rim}</span><input name="rim-${section.id}-${rim}" inputmode="decimal" value="${section.prices?.[rim] ? esc(section.prices[rim]) : ''}" placeholder="0"></label>`).join('');
       const extras = (section.extras || []).map((extra) => `<label class="field"><span>${esc(extra.name)}</span><input name="extra-${section.id}-${extra.id}" inputmode="decimal" value="${extra.price ? esc(extra.price) : ''}" placeholder="0"></label>`).join('');
       fields = `<div class="price-grid">${rims}${extras}</div>`;
     } else if (section.kind === 'single') {
       fields = `<label class="field"><span>Precio</span><input name="single-${section.id}" inputmode="decimal" value="${section.price ? esc(section.price) : ''}" placeholder="0"></label>`;
     }
-    const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rim es la reparación. Válvulas, a 5 dólares, es para el carro que solo viene a cambiarlas. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
+    const note = section.id === 'reparacion' ? '<p class="muted">El precio de cada Rin es la reparación. Válvulas, a 5 dólares, es para el carro que solo viene a cambiarlas. Los parches y las válvulas adicionales se suman al registrar, a 2 dólares cada uno.</p>' : '';
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${fields}</div>`;
   }).join('');
 }
@@ -1258,7 +1264,7 @@ async function persistCatalogForm() {
     const sections = draft.sections.map((section) => {
       if (section.kind === 'rims') {
         const prices = {};
-        (section.rims || []).forEach((rim) => { prices[rim] = optionalPrice(section.prices[rim], `El precio del Rim ${rim}`); });
+        (section.rims || []).forEach((rim) => { prices[rim] = optionalPrice(section.prices[rim], `El precio del Rin ${rim}`); });
         const extras = (section.extras || []).map((extra) => ({
           id: extra.id,
           name: extra.name,
@@ -1327,14 +1333,14 @@ function exportInventory() {
   downloadExcel(`Inventario ${todayISO()}.xls`, 'Inventario', [
     'Producto', 'Categoría', 'Descripción', 'Precio', 'Existencia', 'Mínimo', 'Estado', 'Nota',
   ], products.map((product) => [
-    { value: product.name },
+    { value: sayRin(product.name) },
     { value: categoryName(product) },
-    { value: product.description || '' },
+    { value: sayRin(product.description || '') },
     { value: Number(product.price) || 0, type: 'Number' },
     { value: Number(product.stock) || 0, type: 'Number' },
     { value: Number(product.minStock) || 0, type: 'Number' },
     { value: statusOf(product).label },
-    { value: product.note || '' },
+    { value: sayRin(product.note || '') },
   ]));
   showToast('Excel del inventario descargado.');
 }
@@ -1389,9 +1395,9 @@ function salesRegister() {
         <td data-label="Fecha">${esc(formatDate(sale.date))}</td>
         <td data-label="Turno">${shiftLabel(sale)}</td>
         ${manager ? `<td data-label="Empleado">${esc(sale.employeeName || '')}</td>` : ''}
-        <td data-label="Servicio">${esc(sale.serviceName || sale.productName || '—')}</td>
+        <td data-label="Servicio">${esc(sayRin(sale.serviceName || sale.productName || '—'))}</td>
         <td data-label="Modelo">${esc(sale.carModel || '—')}</td>
-        <td data-label="Descripción">${esc(sale.description || '—')}</td>
+        <td data-label="Descripción">${esc(sayRin(sale.description || '—'))}</td>
         <td data-label="Descuento">${money(sale.discount || 0)}</td>
         <td data-label="Propina">${money(sale.tip || 0)}</td>
         <td data-label="Pago">${paymentText(sale)}</td>
@@ -1424,7 +1430,7 @@ function salesSections(manager) {
     if (section.kind === 'rims') {
       const rims = (section.rims || []).map((rim) => {
         const price = Number(section.prices?.[rim]) || 0;
-        return `<button class="btn ghost" type="button" data-action="pick-option" data-section="${section.id}" data-rim="${rim}">Rim ${rim} · ${priceLabel(price)}</button>`;
+        return `<button class="btn ghost" type="button" data-action="pick-option" data-section="${section.id}" data-rim="${rim}">Rin ${rim} · ${priceLabel(price)}</button>`;
       }).join('');
       const extras = (section.extras || []).map((extra) => {
         const price = Number(extra.price) || 0;
@@ -1443,10 +1449,10 @@ function salesSections(manager) {
         : `<p class="muted">Agrega el modelo, el precio y la cantidad en Inventario.</p>`;
     }
     const note = section.id === 'reparacion'
-      ? `<p class="muted">Elige el Rim. Si el carro solo viene a cambiar válvulas, elige Válvulas: son ${money(5)}. Abajo, los parches y las válvulas que van con otra reparación suman ${money(2)} cada uno.</p>`
+      ? `<p class="muted">Elige el Rin. Si el carro solo viene a cambiar válvulas, elige Válvulas: son ${money(5)}. Abajo, los parches y las válvulas que van con otra reparación suman ${money(2)} cada uno.</p>`
       : (section.id === 'lujo'
-        ? '<p class="muted">Rim 14 y 15, y del 16 al 20.</p>'
-        : (section.id === 'venta_llanta' ? '<p class="muted">Elige la llanta de la lista.</p>' : '<p class="muted">Elige el Rim.</p>'));
+        ? '<p class="muted">Rin 14 y 15, y del 16 al 20.</p>'
+        : (section.id === 'venta_llanta' ? '<p class="muted">Elige la llanta de la lista.</p>' : '<p class="muted">Elige el Rin.</p>'));
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${body}</div>`;
   }).join('');
   return `${blocks}<div class="sale-section"><h3>Otros</h3><div class="rim-grid"><button class="btn ghost" type="button" data-action="pick-option" data-section="otros">Describir otra venta</button></div></div>`;
@@ -1502,7 +1508,7 @@ function saleFloat() {
     const quoted = quote.lines[index] || quoteLine(line);
     const otros = line.sectionId === 'otros';
     const tire = line.sectionId === 'venta_llanta';
-    return `<div class="ticket-line"><span>${esc(quoted.title)} · ${money(quoted.base)}</span><button class="btn ghost small" type="button" data-action="remove-line" data-index="${index}" ${draft.lines.length === 1 ? 'disabled' : ''}>Quitar</button></div>
+    return `<div class="ticket-line"><span>${esc(sayRin(quoted.title))} · ${money(quoted.base)}</span><button class="btn ghost small" type="button" data-action="remove-line" data-index="${index}" ${draft.lines.length === 1 ? 'disabled' : ''}>Quitar</button></div>
       ${tire ? `<label class="field"><span>Cantidad de llantas</span><input id="line-qty-${index}" inputmode="numeric" value="${esc(line.qty || '1')}"></label>` : ''}
       ${otros ? `<label class="field"><span>Descripción</span><textarea id="line-desc-${index}" maxlength="300">${esc(line.description || '')}</textarea></label><label class="field"><span>Valor</span><input id="line-price-${index}" inputmode="decimal" value="${esc(line.customPrice || '')}" placeholder="0"></label>` : ''}`;
   }).join('');
@@ -1511,7 +1517,7 @@ function saleFloat() {
     ? `Servicios ${money(quote.subtotal)}${quote.discount ? ` − descuento ${money(quote.discount)}` : ''}. A cobrar ${money(quote.total)}.${quote.tip ? ` Propina ${money(quote.tip)}, aparte del cobro.` : ''} Los montos tienen que sumar ${money(quote.total)}.`
     : 'Si el descuento deja el servicio en cero, no hace falta anotar un pago. La propina queda aparte, para el empleado.';
   return `<form class="bubble" data-action="save-sale">
-    <h2>${esc(quote.title)}</h2>
+    <h2>${esc(sayRin(quote.title))}</h2>
     <p class="muted">${priceLine}</p>
     <div class="field"><span>Turno</span></div>
     <div class="pay-options">
@@ -1560,7 +1566,7 @@ function modalInner() {
 
 function productModal() {
   const product = state.products.find((item) => item.id === state.modal.id) || {};
-  const name = product.name || '';
+  const name = sayRin(product.name || '');
   return `<form class="dialog wide" data-action="save-product">
     <h2>${product.id ? 'Editar producto' : 'Nuevo producto'}</h2>
     <p class="muted">La foto, la descripción y el mínimo para avisar cuando quede poco.</p>
@@ -1574,17 +1580,17 @@ function productModal() {
       </div>
       <div>
         <label class="field"><span>Nombre</span><input id="product-name" name="name" maxlength="80" value="${esc(name)}" required></label>
-        <label class="field"><span>Categoría</span><input name="category" maxlength="40" value="${esc(product.category || '')}"></label>
+        <label class="field"><span>Categoría</span><input name="category" maxlength="40" value="${esc(sayRin(product.category || ''))}"></label>
       </div>
     </div>
-    <label class="field"><span>Descripción</span><textarea name="description" maxlength="500">${esc(product.description || '')}</textarea></label>
+    <label class="field"><span>Descripción</span><textarea name="description" maxlength="500">${esc(sayRin(product.description || ''))}</textarea></label>
     <div class="split">
       <label class="field"><span>Precio</span><input name="price" inputmode="decimal" value="${esc(product.price ?? '')}" required></label>
       <label class="field"><span>Existencias</span><input name="stock" inputmode="decimal" value="${esc(product.stock ?? '')}" required></label>
     </div>
     <div class="split">
       <label class="field"><span>Avisar cuando quede en</span><input name="minStock" inputmode="decimal" value="${esc(product.minStock ?? 3)}" required></label>
-      <label class="field"><span>Nota de lo que falta</span><input name="note" maxlength="200" value="${esc(product.note || '')}"></label>
+      <label class="field"><span>Nota de lo que falta</span><input name="note" maxlength="200" value="${esc(sayRin(product.note || ''))}"></label>
     </div>
     <p class="form-error" data-form-error hidden></p>
     <div class="dialog-actions">
@@ -1603,7 +1609,7 @@ function previewBox(name) {
 
 function saleModal() {
   const products = [...state.products].sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  const options = products.map((product) => `<option value="${esc(product.id)}" ${product.id === state.saleDraft.productId ? 'selected' : ''} ${product.stock <= 0 ? 'disabled' : ''}>${esc(product.name)} · ${qty(product.stock)}</option>`).join('');
+  const options = products.map((product) => `<option value="${esc(product.id)}" ${product.id === state.saleDraft.productId ? 'selected' : ''} ${product.stock <= 0 ? 'disabled' : ''}>${esc(sayRin(product.name))} · ${qty(product.stock)}</option>`).join('');
   const employees = state.employees.filter((item) => item.active);
   const employeeField = state.user.role === 'gerente'
     ? `<label class="field"><span>Comisión para</span><select id="sale-employee" name="employeeId"><option value="">Sin empleado, no genera comisión</option>${employees.map((emp) => `<option value="${esc(emp.id)}" ${emp.id === state.saleDraft.employeeId ? 'selected' : ''}>${esc(emp.name)}${isNightShift(emp.id, state.day) ? ' · Turno de la noche' : ''} · ${percentLabel(emp.commissionPercent)}</option>`).join('')}</select></label>`

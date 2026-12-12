@@ -1,8 +1,8 @@
-/* En GitHub Pages no hay servidor. El inventario compartido vive en Google
+/* En GitHub Pages y en Vercel no hay servidor. El inventario compartido vive en Google
    y cada navegador guarda una copia para poder abrir la app. */
 (function () {
   const host = location.hostname;
-  const browserStore = host === 'github.io' || host.endsWith('.github.io');
+  const browserStore = host === 'github.io' || host.endsWith('.github.io') || host === 'vercel.app' || host.endsWith('.vercel.app');
   if (!browserStore) return;
 
   const DB_KEY = 'go-services-db';
@@ -19,7 +19,7 @@
     { id: 'balances', name: 'Balances', kind: 'rims', rims: ['14', '15', '16', '17', '18', '20'], prices: { 14: 4, 15: 4, 16: 5, 17: 5, 18: 5, 20: 5 } },
     { id: 'rotacion', name: 'Rotación', kind: 'rims', rims: ['14', '15', '16', '17', '18', '20'], prices: { 14: 3, 15: 3, 16: 4, 17: 4, 18: 4, 20: 4 } },
     { id: 'cambio', name: 'Cambio de llantas', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 3, 15: 3, 16: 4, 17: 4, 18: 4, 19: 5, 20: 5 } },
-    { id: 'lujo', name: 'Rims de lujo', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 7, 15: 7, 16: 10, 17: 10, 18: 10, 19: 10, 20: 10 } },
+    { id: 'lujo', name: 'Rines de lujo', kind: 'rims', rims: ['14', '15', '16', '17', '18', '19', '20'], prices: { 14: 7, 15: 7, 16: 10, 17: 10, 18: 10, 19: 10, 20: 10 } },
     { id: 'venta_llanta', name: 'Venta de llanta', kind: 'list' },
   ];
 
@@ -223,7 +223,7 @@
         if (def.kind === 'rims') {
           const prices = {};
           def.rims.forEach((rim) => {
-            prices[rim] = cleanNumber(current.prices ? current.prices[rim] : def.prices[rim], { min: 0, label: `El precio del Rim ${rim}` });
+            prices[rim] = cleanNumber(current.prices ? current.prices[rim] : def.prices[rim], { min: 0, label: `El precio del Rin ${rim}` });
           });
           return {
             id: def.id,
@@ -365,6 +365,34 @@
     });
   }
 
+  function sayRin(value) {
+    return String(value ?? '')
+      .replace(/rims/gi, (word) => (word[0] === 'r' ? 'rines' : 'Rines'))
+      .replace(/rim(?=\d|\b)/gi, (word) => (word[0] === 'r' ? 'rin' : 'Rin'));
+  }
+
+  function renameField(object, key) {
+    if (!object || typeof object[key] !== 'string') return false;
+    const next = sayRin(object[key]);
+    if (next === object[key]) return false;
+    object[key] = next;
+    return true;
+  }
+
+  function renameStoredRims(data) {
+    (data.products || []).forEach((product) => {
+      ['name', 'description', 'category', 'note'].forEach((key) => renameField(product, key));
+    });
+    (data.movements || []).forEach((item) => {
+      ['productName', 'note'].forEach((key) => renameField(item, key));
+    });
+    (data.sales || []).forEach((sale) => {
+      ['serviceName', 'productName', 'description'].forEach((key) => renameField(sale, key));
+      (sale.lines || []).forEach((line) => renameField(line, 'title'));
+    });
+    (data.settings?.catalog?.sections || []).forEach((section) => renameField(section, 'name'));
+  }
+
   function prepare(data) {
     data.settings ||= {};
     const previousList = data.settings.catalog?.priceList;
@@ -391,6 +419,7 @@
     data.payments ||= [];
     data.movements ||= [];
     data.revision = Number(data.revision) || 0;
+    renameStoredRims(data);
     return data;
   }
 
@@ -802,8 +831,8 @@
       const rim = String(line.rim || '');
       const extraOption = (section.extras || []).find((item) => item.id === rim);
       if (extraOption) return { sectionId, title: `${section.name} · ${extraOption.name}`, price: Number(extraOption.price) || 0, rim, description: '', itemId: '', qty: 1 };
-      if ((section.rims || []).includes(rim)) return { sectionId, title: `${section.name} · Rim ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
-      fail(400, 'Elige el Rim.');
+      if ((section.rims || []).includes(rim)) return { sectionId, title: `${section.name} · Rin ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
+      fail(400, 'Elige el Rin.');
     }
     const item = (section.items || []).find((entry) => entry.id === String(line.itemId || ''));
     if (!item) fail(400, 'Elige la llanta.');
@@ -825,9 +854,9 @@
         weekday,
         time: sale.createdAt ? new Date(sale.createdAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '',
         employeeName: sale.employeeName || '',
-        serviceName: sale.serviceName || '',
+        serviceName: sayRin(sale.serviceName || ''),
         rim: String(sale.rim || '').split(',').map((item) => item.trim()).filter(Boolean).map((item) => (
-          /^\d+$/.test(item) ? `Rim ${item}` : (item === 'valvula' ? 'Válvulas' : '')
+          /^\d+$/.test(item) ? `Rin ${item}` : (item === 'valvula' ? 'Válvulas' : '')
         )).filter(Boolean).join(', '),
         extraPatches: sale.extraPatches || 0,
         extraValves: sale.extraValves || 0,
