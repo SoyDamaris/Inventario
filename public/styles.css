@@ -386,6 +386,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--forest-2); 
 input.day { width: min(220px, 100%); }
 button.link { background: none; border: 0; padding: 0; color: var(--red); font: inherit; cursor: pointer; text-decoration: underline; }
 .field { display: grid; gap: 6px; margin-bottom: 12px; }
+[hidden] { display: none !important; }
 .field > span { font-size: 13px; font-weight: 650; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .check { display: flex; gap: 8px; align-items: center; margin: 4px 0 12px; }

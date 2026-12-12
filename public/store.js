@@ -152,6 +152,7 @@
       payAbsent: choices.payAbsent,
       absentPay: Number(user.absentPay) || 0,
       dailySalary: user.dailySalary || 0,
+      otherAmount: user.otherAmount || 0,
       commissionPercent: user.commissionPercent || 0,
       hourlyRate: user.hourlyRate || 0,
       active: user.active !== false,
@@ -670,6 +671,9 @@
     const dailySalary = paySalary
       ? cleanNumber(body.dailySalary, { min: 0.01, max: 100000000, label: 'El salario del día' })
       : 0;
+    const otherAmount = payMode === 'otros'
+      ? cleanNumber(body.otherAmount, { min: 0.01, max: 100000000, label: 'El monto' })
+      : 0;
     const commissionPercent = payPercent
       ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
       : 0;
@@ -684,6 +688,7 @@
       payAbsent,
       absentPay,
       dailySalary,
+      otherAmount,
       commissionPercent,
       hourlyRate: 0,
       active: body.active !== false && body.active !== 'false',
@@ -1077,6 +1082,7 @@
         payAbsent: next.payAbsent,
         absentPay: next.absentPay,
         dailySalary: next.dailySalary,
+        otherAmount: next.otherAmount,
         commissionPercent: next.commissionPercent,
         hourlyRate: next.hourlyRate,
         active: next.active,

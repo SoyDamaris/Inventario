@@ -193,6 +193,7 @@ function publicUser(user) {
     payAbsent: choices.payAbsent,
     absentPay: Number(user.absentPay) || 0,
     dailySalary: user.dailySalary || 0,
+    otherAmount: user.otherAmount || 0,
     commissionPercent: user.commissionPercent || 0,
     hourlyRate: user.hourlyRate || 0,
     active: user.active !== false,
@@ -1435,6 +1436,7 @@ async function handleApi(req, res, pathname) {
     employee.payAbsent = next.payAbsent;
     employee.absentPay = next.absentPay;
     employee.dailySalary = next.dailySalary;
+    employee.otherAmount = next.otherAmount;
     employee.active = next.active;
     if (next.passwordHash) employee.passwordHash = next.passwordHash;
     await persist();
@@ -1737,6 +1739,9 @@ function employeeFromBody(body, { creating, current }) {
   const dailySalary = paySalary
     ? cleanNumber(body.dailySalary, { min: 0.01, max: 100000000, label: 'El salario del día' })
     : 0;
+  const otherAmount = payMode === 'otros'
+    ? cleanNumber(body.otherAmount, { min: 0.01, max: 100000000, label: 'El monto' })
+    : 0;
   const commissionPercent = payPercent
     ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
     : 0;
@@ -1751,6 +1756,7 @@ function employeeFromBody(body, { creating, current }) {
     payAbsent,
     absentPay,
     dailySalary,
+    otherAmount,
     commissionPercent,
     hourlyRate: 0,
     active: body.active !== false && body.active !== 'false',

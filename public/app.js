@@ -200,7 +200,7 @@ function payModeOf(emp) {
 
 function payLabel(emp) {
   const flags = payFlags(emp);
-  if (flags.other) return 'Otros';
+  if (flags.other) return `Otros ${money(emp.otherAmount || 0)}`;
   const parts = [];
   if (flags.percent) parts.push(`${percentLabel(emp.commissionPercent)} de las ventas`);
   if (flags.salary) parts.push(`Salario ${money(emp.dailySalary || 0)} por día`);
@@ -234,11 +234,18 @@ function sumEmployee(emp, day) {
   let earned = 0;
   let commission = 0;
   let salary = 0;
+  let other = 0;
   if (flags.salary) {
     const dates = new Set(sales.map((item) => item.date));
     if (day === 'all') dates.add(todayISO());
     salary = roundMoney((day === 'all' ? dates.size : 1) * Number(emp.dailySalary || 0));
     earned += salary;
+  }
+  if (flags.other) {
+    const dates = new Set(sales.map((item) => item.date));
+    if (day === 'all') dates.add(todayISO());
+    other = roundMoney((day === 'all' ? dates.size : 1) * Number(emp.otherAmount || 0));
+    earned += other;
   }
   if (flags.percent) {
     commission = roundMoney(sales.reduce((total, item) => total + Number(item.commissionAmount || 0), 0));
@@ -247,7 +254,7 @@ function sumEmployee(emp, day) {
   const base = roundMoney(earned);
   earned = roundMoney(base + tips + cover + nightSalary);
   return {
-    salesTotal, commission, tips, tires, cover, salary, nightSalary, paid, earned, base, mode,
+    salesTotal, commission, tips, tires, cover, salary, other, nightSalary, paid, earned, base, mode,
     owed: roundMoney(earned - paid),
     sales, allSales, payments,
   };
@@ -514,7 +521,7 @@ function homeManager() {
       const bits = [];
       if (flags.salary) bits.push(`Salario del día · ${money(day.salary)}`);
       if (flags.percent) bits.push(`${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`);
-      if (flags.other) bits.push('Otros');
+      if (flags.other) bits.push(`Otros · ${money(day.other)}`);
       if (day.nightSalary > 0) bits.push(`Salario de la noche · ${money(day.nightSalary)}`);
       if (day.cover > 0) bits.push(`noche ${money(day.cover)}`);
       const dayPay = bits.join(' · ') || 'Sin pago de este día';
@@ -908,6 +915,7 @@ function employeeCard(emp) {
     <div class="figures">
       <div><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       ${flags.salary ? `<div><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
+      ${flags.other ? `<div><span>Monto del día</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -973,13 +981,14 @@ function commissionsPage() {
   const leadParts = [];
   if (flags.salary) leadParts.push(`Tu salario es ${money(state.user.dailySalary || 0)} por día.`);
   if (flags.percent) leadParts.push(`Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`);
-  if (flags.other) leadParts.push('Tus ventas se registran. Este pago no es por porcentaje ni por salario.');
+  if (flags.other) leadParts.push(`Tu monto es ${money(state.user.otherAmount || 0)}. No es por porcentaje ni por salario.`);
   const lead = leadParts.join(' ');
   const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   return `${nightNote(state.user, state.day)}${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
     <p class="lead">${lead}</p>
     <div class="stats">
       ${flags.salary ? `<div class="stat accent"><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
+      ${flags.other ? `<div class="stat accent"><span>Monto del día</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div class="stat${flags.salary ? '' : ' accent'}"><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div class="stat"><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -1355,13 +1364,13 @@ function salesRegister() {
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
     const emp = state.employees.find((person) => person.id === item.id);
     const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? 0 : item.pay;
+    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? Number(emp.otherAmount) || 0 : item.pay;
     return sum + base + item.tips;
   }, 0));
   const summary = [...people.values()].map((item) => {
     const emp = state.employees.find((person) => person.id === item.id);
     const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? 0 : item.pay) + item.tips;
+    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? Number(emp.otherAmount) || 0 : item.pay) + item.tips;
     const label = mode === 'salario' ? 'salario' : mode === 'otros' ? 'otros' : 'porcentaje';
     return `<div class="stat accent"><span>${esc(item.name)} · ${item.count} · ${label}${item.tips ? ` · propina ${money(item.tips)}` : ''}</span><strong>${money(roundMoney(amount))}</strong></div>`;
   }).join('');
@@ -1666,6 +1675,7 @@ function accountModal() {
     </div>
     <label class="field" id="pay-percent" ${picked === 'porcentaje' ? '' : 'hidden'}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
     <label class="field" id="pay-salary" ${picked === 'salario' ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
+    <label class="field" id="pay-other" ${picked === 'otros' ? '' : 'hidden'}><span>Monto</span><input name="otherAmount" inputmode="decimal" value="${esc(emp?.otherAmount || '')}" placeholder="0"></label>
     <label class="check"><input type="checkbox" name="active" ${emp && emp.active === false ? '' : 'checked'}> Puede iniciar sesión</label>
     <p class="form-error" data-form-error hidden></p>
     <div class="dialog-actions">
@@ -2195,6 +2205,7 @@ async function onSubmit(event) {
         payAbsent: false,
         commissionPercent: payMode === 'porcentaje' ? requireQty(data.commissionPercent, 'El porcentaje') : 0,
         dailySalary: payMode === 'salario' ? requireQty(data.dailySalary, 'El salario del día') : 0,
+        otherAmount: payMode === 'otros' ? requireQty(data.otherAmount, 'El monto') : 0,
         absentPay: 0,
         hourlyRate: 0,
         active: Boolean(form.elements.active?.checked),
@@ -2264,8 +2275,10 @@ function onChange(event) {
     const mode = event.target.value;
     const percent = document.getElementById('pay-percent');
     const salaryBox = document.getElementById('pay-salary');
+    const otherBox = document.getElementById('pay-other');
     if (percent) percent.hidden = mode !== 'porcentaje';
     if (salaryBox) salaryBox.hidden = mode !== 'salario';
+    if (otherBox) otherBox.hidden = mode !== 'otros';
   }
   if (event.target.id === 'sort') {
     state.sort = event.target.value;
