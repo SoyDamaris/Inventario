@@ -1,8 +1,8 @@
-/* En GitHub Pages y en Vercel no hay servidor. El inventario compartido vive en Google
+/* En GitHub Pages no hay servidor. El inventario compartido vive en Google
    y cada navegador guarda una copia para poder abrir la app. */
 (function () {
   const host = location.hostname;
-  const browserStore = host === 'github.io' || host.endsWith('.github.io') || host === 'vercel.app' || host.endsWith('.vercel.app');
+  const browserStore = host === 'github.io' || host.endsWith('.github.io');
   if (!browserStore) return;
 
   const DB_KEY = 'go-services-db';
@@ -199,14 +199,20 @@
         return { ...section, prices, extras };
       }
       const items = Array.isArray(current.items) ? current.items : [];
+      const seen = new Set();
       return {
         ...section,
-        items: items.map((item, index) => ({
-          id: String(item.id || `llanta_${index + 1}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || `llanta_${index + 1}`,
-          name: cleanText(item.name, 80),
-          price: Number(item.price) > 0 ? Number(item.price) : 0,
-          stock: storedStock(item.stock),
-        })).filter((item) => item.name).slice(0, 40),
+        items: items.map((item, index) => {
+          let id = String(item.id || `llanta_${index + 1}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || `llanta_${index + 1}`;
+          if (seen.has(id)) id = `${id.slice(0, 34)}_${index}`;
+          seen.add(id);
+          return {
+            id,
+            name: cleanText(item.name, 80),
+            price: Number(item.price) > 0 ? Number(item.price) : 0,
+            stock: storedStock(item.stock),
+          };
+        }).filter((item) => item.name).slice(0, 40),
       };
     });
     return catalog;
@@ -441,7 +447,7 @@
     try { localStorage.setItem(DIRTY_KEY, '1'); } catch { /* sigue en memoria */ }
     const run = pushQueue.then(() => pushShared());
     pushQueue = run.catch(() => {});
-    return Promise.resolve();
+    return run;
   }
 
   function notify() {
@@ -1122,6 +1128,7 @@
     }
 
     if (method === 'POST' && pathname === '/api/sales') {
+      const run = pushQueue.then(async () => {
       const user = requireUser();
       const employee = findEmployee(body.employeeId || (user.role === 'empleado' ? user.id : ''));
       if (employee.active === false) fail(400, 'Ese empleado está inactivo.');
@@ -1205,11 +1212,32 @@
       };
       db.sales.push(sale);
       addMovement({ type: 'venta', productId: '', productName: serviceName, userId: user.id, userName: user.name, previous: 0, next: 0, quantity: 1, note: carModel });
-      save();
-      archiveOldSales().catch(() => {});
+      remember();
+      try { localStorage.setItem(DIRTY_KEY, '1'); } catch { /* sigue en memoria */ }
+      await pushShared();
+      if (!db.sales.some((item) => item.id === sale.id)) db.sales.push(sale);
+      let sheetSaved = false;
+      const pending = db.sales.filter((item) => !item.sheetSynced);
+      const accepted = await pushSales(pending);
+      if (accepted) {
+        pending.forEach((item) => { item.sheetSynced = true; });
+        try {
+          const totals = await scriptCall({ action: 'totales' });
+          if (totals && totals.ok && totals.months) {
+            db.sheetMonths = totals.months;
+            db.sheetDays = totals.days || {};
+          }
+        } catch { /* la hoja guardó la venta; el total se actualiza al abrir de nuevo */ }
+        remember();
+        await pushShared();
+        sheetSaved = true;
+      }
       const data = payloadFor(user);
-      data.sheetSaved = true;
+      data.sheetSaved = sheetSaved;
       return data;
+      });
+      pushQueue = run.catch(() => {});
+      return run;
     }
 
     const deleteSale = pathname.match(/^\/api\/sales\/([^/]+)$/);

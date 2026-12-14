@@ -15,68 +15,81 @@ function doPost(e) {
   if (data.action === 'totales') {
     return ContentService.createTextOutput(JSON.stringify(totalesLibro_())).setMimeType(ContentService.MimeType.JSON);
   }
-  var removed = quitarPruebas_();
-  var folder = folderByName_();
-  var touched = {};
-  var written = [];
-  (data.sales || []).forEach(function(sale) {
-    var parts = String(sale.date || '').split('-');
-    var year = parts[0] || String(new Date().getFullYear());
-    var monthIndex = Number(parts[1]) - 1;
-    var day = Number(parts[2]) || 1;
-    if (!(monthIndex >= 0 && monthIndex <= 11)) return;
-    var book = spreadsheet_(folder, 'Ventas ' + year);
-    if (year === '2026') preparar2026_(book);
-    var sheet = monthSheet_(book, monthIndex);
-    touched[book.getId() + '|' + sheet.getName()] = sheet;
-    if (already_(sheet, sale.id)) {
-      written.push({ sheet: sheet.getName(), skipped: true, id: sale.id });
-      return;
-    }
-    var weekday = sale.weekday || WEEKDAYS[new Date(Number(year), monthIndex, day).getDay()] || '';
-    var row = [
-      sale.id || '',
-      day,
-      weekday,
-      sale.date || '',
-      sale.time || '',
-      sale.employeeName || '',
-      sale.serviceName || '',
-      sale.rim || '',
-      sale.extraPatches || 0,
-      sale.extraValves || 0,
-      sale.carModel || '',
-      sale.description || '',
-      sale.payment || '',
-      sale.total || 0,
-      sale.commissionAmount || 0,
-      sale.voided ? 'Anulada' : 'Registrada',
-      sale.shift || '',
-      sale.discount || 0,
-      sale.tip || 0
-    ];
-    var at = Math.max(sheet.getLastRow(), 1) + 1;
-    sheet.getRange(at, 1, 1, HEADERS.length).setValues([row]);
-    written.push({ sheet: sheet.getName(), row: at, id: sale.id, url: book.getUrl() });
-  });
-  Object.keys(touched).forEach(function(key) {
-    var sheet = touched[key];
-    var header = headerRow_(sheet);
-    if (header && sheet.getLastRow() > header) {
-      sheet.getRange(header + 1, 1, sheet.getLastRow() - header, HEADERS.length).sort([
-        { column: 2, ascending: true },
-        { column: 5, ascending: true }
-      ]);
-    }
-    resumenPagos_(sheet);
-  });
-  SpreadsheetApp.flush();
-  return ContentService.createTextOutput(JSON.stringify({
-    ok: true,
-    received: (data.sales || []).length,
-    removed: removed,
-    written: written
-  })).setMimeType(ContentService.MimeType.JSON);
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'ocupado' })).setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    var removed = quitarPruebas_();
+    var folder = folderByName_();
+    var touched = {};
+    var written = [];
+    (data.sales || []).forEach(function(sale) {
+      var parts = String(sale.date || '').split('-');
+      var year = parts[0] || String(new Date().getFullYear());
+      var monthIndex = Number(parts[1]) - 1;
+      var day = Number(parts[2]) || 1;
+      if (!(monthIndex >= 0 && monthIndex <= 11)) return;
+      var book = spreadsheet_(folder, 'Ventas ' + year);
+      if (year === '2026') preparar2026_(book);
+      var sheet = monthSheet_(book, monthIndex);
+      touched[book.getId() + '|' + sheet.getName()] = sheet;
+      if (already_(sheet, sale.id)) {
+        written.push({ sheet: sheet.getName(), skipped: true, id: sale.id });
+        return;
+      }
+      var weekday = sale.weekday || WEEKDAYS[new Date(Number(year), monthIndex, day).getDay()] || '';
+      var row = [
+        sale.id || '',
+        day,
+        weekday,
+        sale.date || '',
+        sale.time || '',
+        sale.employeeName || '',
+        sale.serviceName || '',
+        sale.rim || '',
+        sale.extraPatches || 0,
+        sale.extraValves || 0,
+        sale.carModel || '',
+        sale.description || '',
+        sale.payment || '',
+        sale.total || 0,
+        sale.commissionAmount || 0,
+        sale.voided ? 'Anulada' : 'Registrada',
+        sale.shift || '',
+        sale.discount || 0,
+        sale.tip || 0
+      ];
+      var header = headerRow_(sheet);
+      var at = lastDataRow_(sheet, header) + 1;
+      sheet.getRange(at, 1, 1, HEADERS.length).setValues([row]);
+      sheet.getRange(at, 2).setNumberFormat('0');
+      written.push({ sheet: sheet.getName(), row: at, id: sale.id, url: book.getUrl() });
+    });
+    Object.keys(touched).forEach(function(key) {
+      var sheet = touched[key];
+      var header = headerRow_(sheet);
+      var end = lastDataRow_(sheet, header);
+      if (header && end > header) {
+        sheet.getRange(header + 1, 1, end - header, HEADERS.length).sort([
+          { column: 2, ascending: true },
+          { column: 5, ascending: true }
+        ]);
+      }
+      resumenPagos_(sheet);
+    });
+    SpreadsheetApp.flush();
+    return ContentService.createTextOutput(JSON.stringify({
+      ok: true,
+      received: (data.sales || []).length,
+      removed: removed,
+      written: written
+    })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function shopDb_(data) {
@@ -230,11 +243,22 @@ function rowDay_(row) {
   return 0;
 }
 
+function lastDataRow_(sheet, header) {
+  var last = Math.max(sheet.getLastRow(), header || 1);
+  if (!header || last <= header) return header || 1;
+  var ids = sheet.getRange(header + 1, 1, last - header, 1).getValues();
+  var found = header;
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0] || '').trim()) found = header + 1 + i;
+  }
+  return found;
+}
+
 function pagosDe_(text) {
   var box = { yappy: 0, efectivo: 0 };
   var source = String(text || '');
   var match;
-  var pattern = /(Yappy|Yape|Efectivo)\s+([0-9]+(?:[.,][0-9]+)?)/gi;
+  var pattern = /(Yappy|Yape|Efectivo)\s+\$?\s*([0-9]+(?:[.,][0-9]+)?)/gi;
   while ((match = pattern.exec(source))) {
     var word = String(match[1]).toLowerCase();
     var key = word === 'efectivo' ? 'efectivo' : 'yappy';
@@ -313,7 +337,7 @@ function resumenPagos_(sheet) {
     var values = sheet.getRange(header + 1, 1, last - header, HEADERS.length).getValues();
     values.forEach(function(row) {
       if (String(row[15]) === 'Anulada') return;
-      var rowDay = Number(row[1]) || 0;
+      var rowDay = rowDay_(row);
       if (rowDay > latest) latest = rowDay;
       if (now.getMonth() === monthIndex && rowDay > now.getDate()) return;
       var pay = pagosDe_(row[12]);
@@ -323,7 +347,7 @@ function resumenPagos_(sheet) {
     if (!day) day = latest;
     values.forEach(function(row) {
       if (String(row[15]) === 'Anulada') return;
-      if (Number(row[1]) !== day) return;
+      if (rowDay_(row) !== day) return;
       var pay = pagosDe_(row[12]);
       yappyDay += pay.yappy;
       cashDay += pay.efectivo;

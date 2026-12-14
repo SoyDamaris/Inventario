@@ -769,10 +769,11 @@ function payThrough(day) {
   const savedMonth = state.sheetMonths?.[month];
   const fromSheet = savedMonth && (savedMonth.yappy != null || savedMonth.efectivo != null);
   if (fromSheet) {
+    const pending = (state.sales || []).filter((sale) => !sale.voided && !sale.sheetSynced);
     const savedDay = state.sheetDays?.[day] || { yappy: 0, efectivo: 0 };
     return {
-      day: { yappy: roundMoney(Number(savedDay.yappy) || 0), efectivo: roundMoney(Number(savedDay.efectivo) || 0) },
-      month: { yappy: roundMoney(Number(savedMonth.yappy) || 0), efectivo: roundMoney(Number(savedMonth.efectivo) || 0) },
+      day: addPay(savedDay, collectedOf(pending.filter((sale) => sale.date === day))),
+      month: addPay(savedMonth, collectedOf(pending.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end))),
       label: 'Todo el mes',
     };
   }
@@ -2124,7 +2125,7 @@ async function onSubmit(event) {
         },
       });
       await refresh();
-      showToast('Venta registrada.');
+      showToast(saved && saved.sheetSaved === false ? 'La venta quedó en el registro. La hoja no la recibió y se vuelve a intentar.' : 'Venta registrada.', saved && saved.sheetSaved === false ? 'err' : 'ok');
       return;
     }
     if (action === 'save-night') {

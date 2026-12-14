@@ -701,14 +701,20 @@ function normalizeCatalog(raw) {
     }
     if (section.kind === 'list') {
       const items = Array.isArray(current.items) ? current.items : [];
+      const seen = new Set();
       return {
         ...section,
-        items: items.map((item, index) => ({
-          id: String(item.id || `llanta_${index + 1}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || `llanta_${index + 1}`,
-          name: cleanText(item.name, 80),
-          price: Number(item.price) > 0 ? Number(item.price) : 0,
-          stock: storedStock(item.stock),
-        })).filter((item) => item.name).slice(0, 40),
+        items: items.map((item, index) => {
+          let id = String(item.id || `llanta_${index + 1}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 40) || `llanta_${index + 1}`;
+          if (seen.has(id)) id = `${id.slice(0, 34)}_${index}`;
+          seen.add(id);
+          return {
+            id,
+            name: cleanText(item.name, 80),
+            price: Number(item.price) > 0 ? Number(item.price) : 0,
+            stock: storedStock(item.stock),
+          };
+        }).filter((item) => item.name).slice(0, 40),
       };
     }
     return section;
@@ -1559,6 +1565,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === 'POST' && pathname === '/api/sales') {
+    const data = await enqueue(async () => {
     const user = requireUser(req);
     const employee = findEmployee(body.employeeId || (user.role === 'empleado' ? user.id : ''));
     if (employee.active === false) throw httpError(400, 'Ese empleado está inactivo.');
@@ -1657,9 +1664,17 @@ async function handleApi(req, res, pathname) {
       note: carModel,
     });
     persist();
-    archiveOldSales().catch((error) => console.error(error.message));
-    const data = payloadFor(user);
-    data.sheetSaved = true;
+    let sheetSaved = false;
+    try {
+      await archiveOldSalesNow();
+      sheetSaved = true;
+    } catch (error) {
+      console.error(error.message);
+    }
+    const ready = payloadFor(user);
+    ready.sheetSaved = sheetSaved;
+    return ready;
+    });
     return send(res, 200, data);
   }
 
