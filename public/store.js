@@ -1,4 +1,4 @@
-/* En GitHub Pages no hay servidor. El inventario compartido vive en Google
+/* En GitHub Pages y en Vercel no hay servidor. El inventario compartido vive en Google
    y cada navegador guarda una copia para poder abrir la app. */
 (function () {
   const host = location.hostname;
@@ -77,6 +77,36 @@
 
   function roundMoney(n) {
     return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  }
+
+  function paymentBox(sales) {
+    const box = { yappy: 0, efectivo: 0 };
+    (sales || []).forEach((sale) => {
+      if (!sale || sale.voided) return;
+      (sale.payments || []).forEach((pay) => {
+        const method = pay.method === 'yape' ? 'yappy' : pay.method;
+        if (method !== 'yappy' && method !== 'efectivo') return;
+        box[method] = roundMoney(box[method] + (Number(pay.amount) || 0));
+      });
+    });
+    return box;
+  }
+
+  function alignRegisteredPay() {
+    db.sheetMonths ||= {};
+    db.sheetDays ||= {};
+    const dates = [...new Set((db.sales || []).map((sale) => sale && sale.date).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))))];
+    dates.forEach((date) => {
+      const month = date.slice(0, 7);
+      const next = paymentBox((db.sales || []).filter((sale) => sale.date === date));
+      const previous = db.sheetDays[date] || { yappy: 0, efectivo: 0 };
+      db.sheetDays[date] = next;
+      const saved = db.sheetMonths[month] || { yappy: 0, efectivo: 0 };
+      db.sheetMonths[month] = {
+        yappy: roundMoney((Number(saved.yappy) || 0) - (Number(previous.yappy) || 0) + next.yappy),
+        efectivo: roundMoney((Number(saved.efectivo) || 0) - (Number(previous.efectivo) || 0) + next.efectivo),
+      };
+    });
   }
 
   function cleanText(value, max) {
@@ -268,9 +298,31 @@
     const section = catalog.sections.find((item) => item.id === 'venta_llanta');
     section.items = nextItems;
     section.items.forEach((item) => {
-      if (item.stock === null || item.stock === undefined) return;
-      const product = productNamed(item.name);
-      if (product) product.stock = item.stock;
+      const stock = item.stock === null || item.stock === undefined ? null : item.stock;
+      let product = productNamed(item.name);
+      if (!product) {
+        product = {
+          id: uid('prd'),
+          name: item.name,
+          description: '',
+          category: 'Llantas',
+          price: Number(item.price) || 0,
+          stock: stock === null ? 0 : stock,
+          minStock: 1,
+          note: '',
+          image: '',
+          active: true,
+          demo: false,
+          createdAt: new Date().toISOString(),
+        };
+        db.products.push(product);
+        item.stock = product.stock;
+        return;
+      }
+      product.price = Number(item.price) || product.price;
+      if (!product.category) product.category = 'Llantas';
+      if (stock === null) item.stock = storedStock(product.stock);
+      else product.stock = stock;
     });
     db.settings.catalog = catalog;
   }
@@ -664,13 +716,20 @@
     if (db.users.some((item) => item.username === username && item.id !== exceptId)) fail(400, 'Ese usuario ya existe.');
   }
 
+  function productCategory(body) {
+    if (body.kind === 'llanta') return 'Llantas';
+    const category = cleanText(body.category, 40);
+    if (body.kind === 'otra' && !category) fail(400, 'Escribe qué es el producto.');
+    return category;
+  }
+
   function productFromBody(body) {
     const name = cleanText(body.name, 80);
     if (!name) fail(400, 'Escribe el nombre del producto.');
     return {
       name,
       description: cleanText(body.description, 500),
-      category: cleanText(body.category, 40),
+      category: productCategory(body),
       price: cleanNumber(body.price, { min: 0, label: 'El precio' }),
       stock: cleanNumber(body.stock, { min: 0, max: 1000000, label: 'La existencia' }),
       minStock: cleanNumber(body.minStock, { min: 0, max: 1000000, label: 'El mínimo' }),
@@ -764,6 +823,14 @@
     return (db.products || []).find((product) => namesMatch(product.name, name)) || null;
   }
 
+  function isTireCategory(value) {
+    return String(value || '').trim().toLowerCase() === 'llantas';
+  }
+
+  function tireProductById(id) {
+    return (db.products || []).find((product) => product.id === id && isTireCategory(product.category)) || null;
+  }
+
   function countedStock(item) {
     if (!item) return null;
     if (item.stock !== null && item.stock !== undefined) return Math.floor(Number(item.stock) || 0);
@@ -786,6 +853,12 @@
       need.set(line.itemId, (need.get(line.itemId) || 0) + line.qty);
     });
     need.forEach((qty, id) => {
+      const product = tireProductById(id);
+      if (product) {
+        const stock = Math.floor(Number(product.stock) || 0);
+        if (stock < qty) fail(400, `No quedan suficientes ${product.name}. Hay ${stock}.`);
+        return;
+      }
       const item = (section?.items || []).find((entry) => entry.id === id);
       if (!item) fail(400, 'Elige la llanta.');
       const stock = countedStock(item);
@@ -794,6 +867,15 @@
     });
     const counted = new Set();
     need.forEach((qty, id) => {
+      const product = tireProductById(id);
+      if (product) {
+        const stock = Math.floor(Number(product.stock) || 0);
+        product.stock = stock - qty;
+        const named = (section?.items || []).find((entry) => namesMatch(entry.name, product.name));
+        if (named) named.stock = product.stock;
+        counted.add(id);
+        return;
+      }
       const item = section.items.find((entry) => entry.id === id);
       const stock = countedStock(item);
       if (stock === null) return;
@@ -812,9 +894,16 @@
     if (!section) return;
     (sale.lines || []).forEach((line) => {
       if (!line.counted || line.sectionId !== 'venta_llanta' || !line.itemId) return;
-      const item = section.items.find((entry) => entry.id === line.itemId);
-      if (!item) return;
       const qty = Math.floor(Number(line.qty) || 0) || 1;
+      const product = tireProductById(line.itemId);
+      if (product) {
+        product.stock = Math.min(1000000, Math.floor(Number(product.stock) || 0) + qty);
+        const named = (section?.items || []).find((entry) => namesMatch(entry.name, product.name));
+        if (named) named.stock = product.stock;
+        return;
+      }
+      const item = (section?.items || []).find((entry) => entry.id === line.itemId);
+      if (!item) return;
       const stock = countedStock(item);
       writeTireStock(item, Math.min(1000000, (stock || 0) + qty));
     });
@@ -840,7 +929,11 @@
       if ((section.rims || []).includes(rim)) return { sectionId, title: `${section.name} · Rin ${rim}`, price: Number(section.prices[rim]) || 0, rim, description: '', itemId: '', qty: 1 };
       fail(400, 'Elige el Rin.');
     }
-    const item = (section.items || []).find((entry) => entry.id === String(line.itemId || ''));
+    let item = (section.items || []).find((entry) => entry.id === String(line.itemId || ''));
+    if (!item && sectionId === 'venta_llanta') {
+      const product = tireProductById(String(line.itemId || ''));
+      if (product) item = { id: product.id, name: product.name, price: product.price };
+    }
     if (!item) fail(400, 'Elige la llanta.');
     const qty = lineUnits(line);
     const unit = Number(item.price) || 0;
@@ -925,6 +1018,7 @@
       if (totals && totals.ok && totals.months) {
         db.sheetMonths = totals.months;
         db.sheetDays = totals.days || {};
+        alignRegisteredPay();
       }
     } catch { /* el mes sigue sumando con las ventas que quedan */ }
     await save();
@@ -953,6 +1047,7 @@
         if (totals && totals.ok && totals.months) {
           db.sheetMonths = totals.months;
           db.sheetDays = totals.days || {};
+          alignRegisteredPay();
           remember();
         }
       } catch { /* la hoja no contestó; se queda lo último */ }
@@ -1226,6 +1321,7 @@
           if (totals && totals.ok && totals.months) {
             db.sheetMonths = totals.months;
             db.sheetDays = totals.days || {};
+            alignRegisteredPay();
           }
         } catch { /* la hoja guardó la venta; el total se actualiza al abrir de nuevo */ }
         remember();

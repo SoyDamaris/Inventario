@@ -206,7 +206,7 @@ function payModeOf(emp) {
 
 function payLabel(emp) {
   const flags = payFlags(emp);
-  if (flags.other) return `Otros ${money(emp.otherAmount || 0)}`;
+  if (flags.other) return `Te paga ${money(emp.otherAmount || 0)} por día`;
   const parts = [];
   if (flags.percent) parts.push(`${percentLabel(emp.commissionPercent)} de las ventas`);
   if (flags.salary) parts.push(`Salario ${money(emp.dailySalary || 0)} por día`);
@@ -251,7 +251,6 @@ function sumEmployee(emp, day) {
     const dates = new Set(sales.map((item) => item.date));
     if (day === 'all') dates.add(todayISO());
     other = roundMoney((day === 'all' ? dates.size : 1) * Number(emp.otherAmount || 0));
-    earned += other;
   }
   if (flags.percent) {
     commission = roundMoney(sales.reduce((total, item) => total + Number(item.commissionAmount || 0), 0));
@@ -527,7 +526,7 @@ function homeManager() {
       const bits = [];
       if (flags.salary) bits.push(`Salario del día · ${money(day.salary)}`);
       if (flags.percent) bits.push(`${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`);
-      if (flags.other) bits.push(`Otros · ${money(day.other)}`);
+      if (flags.other) bits.push(`Te paga · ${money(day.other)}`);
       if (day.nightSalary > 0) bits.push(`Salario de la noche · ${money(day.nightSalary)}`);
       if (day.cover > 0) bits.push(`noche ${money(day.cover)}`);
       const dayPay = bits.join(' · ') || 'Sin pago de este día';
@@ -628,7 +627,7 @@ function inventory() {
     <tbody>${rows}</tbody>
   </table></div>` : `<div class="empty">${state.products.length ? 'No hay productos con esa búsqueda o ese filtro.' : 'Todavía no hay productos. Agrega el primero.'}</div>`;
   return `${state.user.role === 'gerente' ? '' : employeeStrip()}
-    <p class="lead">La tabla es la misma para el empleado y para el gerente: se agregan y se quitan filas desde aquí.</p>
+    <p class="lead">Al agregar un producto elige si es una llanta o es otra cosa. Las llantas aparecen en Registro de ventas y, al venderse, se descuentan de aquí.</p>
     <div class="toolbar">
       <div class="chips">${chips}</div>
       <label class="sort">Orden<select id="sort" aria-label="Orden">${sortOptions}</select></label>
@@ -645,6 +644,7 @@ function employeeStrip() {
   const flags = payFlags(state.user);
   return `<section class="strip">
     ${flags.salary ? `<div><span>Salario de este día</span><strong>${money(day.salary)}</strong></div>` : ''}
+    ${flags.other ? `<div><span>Pagas por día</span><strong>${money(day.other)}</strong></div>` : ''}
     ${flags.percent ? `<div><span>Porcentaje de este día</span><strong>${money(day.commission)}</strong></div>` : ''}
     ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
     <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -922,7 +922,7 @@ function employeeCard(emp) {
     <div class="figures">
       <div><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       ${flags.salary ? `<div><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
-      ${flags.other ? `<div><span>Monto del día</span><strong>${money(day.other)}</strong></div>` : ''}
+      ${flags.other ? `<div><span>Te paga</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -988,14 +988,14 @@ function commissionsPage() {
   const leadParts = [];
   if (flags.salary) leadParts.push(`Tu salario es ${money(state.user.dailySalary || 0)} por día.`);
   if (flags.percent) leadParts.push(`Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`);
-  if (flags.other) leadParts.push(`Tu monto es ${money(state.user.otherAmount || 0)}. No es por porcentaje ni por salario.`);
+  if (flags.other) leadParts.push(`Tú pagas ${money(state.user.otherAmount || 0)} por día. No es un salario.`);
   const lead = leadParts.join(' ');
   const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   return `${nightNote(state.user, state.day)}${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
     <p class="lead">${lead}</p>
     <div class="stats">
       ${flags.salary ? `<div class="stat accent"><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
-      ${flags.other ? `<div class="stat accent"><span>Monto del día</span><strong>${money(day.other)}</strong></div>` : ''}
+      ${flags.other ? `<div class="stat accent"><span>Pagas por día</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div class="stat${flags.salary ? '' : ' accent'}"><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div class="stat"><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -1048,6 +1048,10 @@ function quoteSelection(draft) {
     const base = String(draft.customPrice ?? '').trim() === '' ? 0 : (Number(draft.customPrice) || 0);
     return finish('Otros', base);
   }
+  if (draft.sectionId === 'venta_llanta') {
+    const tire = tireById(draft.itemId);
+    if (tire) return finish(`Venta de llanta · ${tire.name}`, Number(tire.price) || 0);
+  }
   const section = (source.sections || []).find((item) => item.id === draft.sectionId) || null;
   if (!section) return finish('Servicio', 0);
   if (section.kind === 'rims') {
@@ -1068,7 +1072,17 @@ function lineQty(line) {
   return count >= 1 && count <= 30 ? count : null;
 }
 
+function isTireCategory(value) {
+  return fold(value) === 'llantas';
+}
+
+function tireProducts() {
+  return state.products.filter((product) => isTireCategory(product.category) && product.active !== false).sort(compareName);
+}
+
 function tireById(itemId) {
+  const product = state.products.find((item) => item.id === itemId && isTireCategory(item.category));
+  if (product) return { id: product.id, name: product.name, price: product.price, stock: product.stock };
   const section = (savedCatalog().sections || []).find((item) => item.id === 'venta_llanta');
   return (section?.items || []).find((item) => item.id === itemId) || null;
 }
@@ -1137,6 +1151,7 @@ function quoteTicket(draft) {
 function serviceChoices() {
   const options = [];
   (savedCatalog().sections || []).forEach((section) => {
+    if (section.id === 'venta_llanta') return;
     if (section.kind === 'rims') {
       (section.rims || []).forEach((rim) => {
         const price = Number(section.prices?.[rim]) || 0;
@@ -1150,8 +1165,17 @@ function serviceChoices() {
     }
     (section.items || []).forEach((item) => {
       const price = Number(item.price) || 0;
-      if (price > 0) options.push({ value: `${section.id}||${item.id}`, label: `${section.name} · ${item.name} · ${money(price)}` });
+        if (price > 0) {
+          const available = tireAvailable(item);
+          const left = available === null ? '' : ` · ${qty(available)} en existencia`;
+          options.push({ value: `${section.id}||${item.id}`, label: `${section.name} · ${item.name} · ${money(price)}${left}` });
+        }
     });
+  });
+  tireProducts().forEach((product) => {
+    const price = Number(product.price) || 0;
+    const left = `${qty(Math.floor(Number(product.stock) || 0))} en existencia`;
+    options.push({ value: `venta_llanta||${product.id}`, label: `Llantas · ${sayRin(product.name)} · ${price > 0 ? money(price) : 'sin precio'} · ${left}` });
   });
   options.push({ value: 'otros||', label: 'Otro servicio' });
   return options;
@@ -1371,14 +1395,14 @@ function salesRegister() {
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
     const emp = state.employees.find((person) => person.id === item.id);
     const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? Number(emp.otherAmount) || 0 : item.pay;
+    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : item.pay;
     return sum + base + item.tips;
   }, 0));
   const summary = [...people.values()].map((item) => {
     const emp = state.employees.find((person) => person.id === item.id);
     const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? Number(emp.otherAmount) || 0 : item.pay) + item.tips;
-    const label = mode === 'salario' ? 'salario' : mode === 'otros' ? 'otros' : 'porcentaje';
+    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otros' ? 0 : item.pay) + item.tips;
+    const label = mode === 'salario' ? 'salario' : mode === 'otros' ? `te paga ${money(Number(emp.otherAmount) || 0)}` : 'porcentaje';
     return `<div class="stat accent"><span>${esc(item.name)} · ${item.count} · ${label}${item.tips ? ` · propina ${money(item.tips)}` : ''}</span><strong>${money(roundMoney(amount))}</strong></div>`;
   }).join('');
   const waiting = state.sales.filter((sale) => String(sale.date || '') < todayISO()).length;
@@ -1426,7 +1450,7 @@ function salesRegister() {
 
 function salesSections(manager) {
   const saved = state.settings.catalog;
-  const blocks = (saved?.sections || []).map((section) => {
+  const blocks = (saved?.sections || []).filter((section) => section.id !== 'venta_llanta').map((section) => {
     let body = '';
     if (section.kind === 'rims') {
       const rims = (section.rims || []).map((rim) => {
@@ -1456,7 +1480,19 @@ function salesSections(manager) {
         : (section.id === 'venta_llanta' ? '<p class="muted">Elige la llanta de la lista.</p>' : '<p class="muted">Elige el Rin.</p>'));
     return `<div class="sale-section"><h3>${esc(section.name)}</h3>${note}${body}</div>`;
   }).join('');
-  return `${blocks}<div class="sale-section"><h3>Otros</h3><div class="rim-grid"><button class="btn ghost" type="button" data-action="pick-option" data-section="otros">Describir otra venta</button></div></div>`;
+  return `${blocks}${tireSalesSection()}<div class="sale-section"><h3>Otros</h3><div class="rim-grid"><button class="btn ghost" type="button" data-action="pick-option" data-section="otros">Describir otra venta</button></div></div>`;
+}
+
+function tireSalesSection() {
+  const items = tireProducts();
+  const body = items.length
+    ? `<div class="rim-grid">${items.map((product) => {
+      const price = Number(product.price) || 0;
+      const left = `${qty(Math.floor(Number(product.stock) || 0))} en existencia`;
+      return `<button class="btn ghost" type="button" data-action="pick-option" data-section="venta_llanta" data-item="${esc(product.id)}">${esc(sayRin(product.name))} · ${priceLabel(price)} · ${left}</button>`;
+    }).join('')}</div>`
+    : '<p class="muted">En Inventario, al agregar un producto, elige Llanta. El modelo aparece aquí.</p>';
+  return `<div class="sale-section"><h3>Llantas</h3><p class="muted">Son las llantas del inventario. Al vender una, se descuenta y el registro se guarda en la hoja, con el Yappy y el efectivo por separado.</p>${body}</div>`;
 }
 
 function counterField(label, field, value, unitPrice) {
@@ -1568,9 +1604,16 @@ function modalInner() {
 function productModal() {
   const product = state.products.find((item) => item.id === state.modal.id) || {};
   const name = sayRin(product.name || '');
+  const isTire = product.id ? isTireCategory(product.category) : false;
+  const kind = product.id ? (isTire ? 'llanta' : 'otra') : '';
   return `<form class="dialog wide" data-action="save-product">
     <h2>${product.id ? 'Editar producto' : 'Nuevo producto'}</h2>
-    <p class="muted">La foto, la descripción y el mínimo para avisar cuando quede poco.</p>
+    <p class="muted">Elige si es una llanta o es otra cosa. La llanta queda en Registro de ventas.</p>
+    <div class="pay-options">
+      <label><input type="radio" name="kind" value="llanta" ${kind === 'llanta' ? 'checked' : ''}> Llanta</label>
+      <label><input type="radio" name="kind" value="otra" ${kind === 'otra' ? 'checked' : ''}> Otra cosa</label>
+    </div>
+    <label class="field" id="product-kind-other" ${kind === 'otra' ? '' : 'hidden'}><span>Qué es</span><input name="category" maxlength="40" value="${kind === 'otra' ? esc(sayRin(product.category || '')) : ''}" placeholder="Por ejemplo, aceite o herramienta"></label>
     <div class="split">
       <div>
         ${previewBox(name || 'Nuevo')}
@@ -1580,8 +1623,7 @@ function productModal() {
         </div>
       </div>
       <div>
-        <label class="field"><span>Nombre</span><input id="product-name" name="name" maxlength="80" value="${esc(name)}" required></label>
-        <label class="field"><span>Categoría</span><input name="category" maxlength="40" value="${esc(sayRin(product.category || ''))}"></label>
+        <label class="field"><span>${kind === 'llanta' || !product.id ? 'Modelo' : 'Nombre'}</span><input id="product-name" name="name" maxlength="80" value="${esc(name)}" required></label>
       </div>
     </div>
     <label class="field"><span>Descripción</span><textarea name="description" maxlength="500">${esc(sayRin(product.description || ''))}</textarea></label>
@@ -1671,18 +1713,18 @@ function accountModal() {
   const picked = mode === 'salario' || mode === 'otros' ? mode : 'porcentaje';
   return `<form class="dialog" data-action="save-employee">
     <h2>${emp ? 'Editar empleado' : 'Nuevo empleado'}</h2>
-    <p class="muted">Elige una sola: porcentaje, salario u otros.</p>
+    <p class="muted">Elige una sola: porcentaje, salario, o que él te pague.</p>
     <label class="field"><span>Nombre</span><input name="name" maxlength="60" value="${esc(emp?.name || '')}" required></label>
     <label class="field"><span>Usuario</span><input name="username" maxlength="20" value="${esc(emp?.username || '')}" required></label>
     <label class="field"><span>Contraseña</span><input name="password" type="password" autocomplete="new-password" placeholder="${emp ? 'Déjala en blanco para no cambiarla' : 'Mínimo 4 caracteres'}"></label>
     <div class="pay-options">
       <label><input type="radio" name="payMode" value="porcentaje" ${picked === 'porcentaje' ? 'checked' : ''}> Porcentaje de las ventas</label>
       <label><input type="radio" name="payMode" value="salario" ${picked === 'salario' ? 'checked' : ''}> Salario por día</label>
-      <label><input type="radio" name="payMode" value="otros" ${picked === 'otros' ? 'checked' : ''}> Otros</label>
+      <label><input type="radio" name="payMode" value="otros" ${picked === 'otros' ? 'checked' : ''}> Él me paga</label>
     </div>
     <label class="field" id="pay-percent" ${picked === 'porcentaje' ? '' : 'hidden'}><span>Porcentaje %</span><input name="commissionPercent" inputmode="decimal" value="${esc(emp?.commissionPercent ?? 10)}"></label>
     <label class="field" id="pay-salary" ${picked === 'salario' ? '' : 'hidden'}><span>Salario por día</span><input name="dailySalary" inputmode="decimal" value="${esc(emp?.dailySalary || '')}" placeholder="0"></label>
-    <label class="field" id="pay-other" ${picked === 'otros' ? '' : 'hidden'}><span>Monto</span><input name="otherAmount" inputmode="decimal" value="${esc(emp?.otherAmount || '')}" placeholder="0"></label>
+    <label class="field" id="pay-other" ${picked === 'otros' ? '' : 'hidden'}><span>Cuánto te paga</span><input name="otherAmount" inputmode="decimal" value="${esc(emp?.otherAmount || '')}" placeholder="0"></label>
     <label class="check"><input type="checkbox" name="active" ${emp && emp.active === false ? '' : 'checked'}> Puede iniciar sesión</label>
     <p class="form-error" data-form-error hidden></p>
     <div class="dialog-actions">
@@ -2042,12 +2084,17 @@ async function onSubmit(event) {
       return;
     }
     if (action === 'save-product') {
+      const kind = data.kind === 'llanta' || data.kind === 'otra' ? data.kind : '';
+      if (!kind) throw new Error('Elige si es una llanta o es otra cosa.');
+      const category = kind === 'llanta' ? 'Llantas' : String(data.category || '').trim();
+      if (kind === 'otra' && !category) throw new Error('Escribe qué es el producto.');
       await api(state.modal.id ? `/api/products/${state.modal.id}` : '/api/products', {
         method: state.modal.id ? 'PUT' : 'POST',
         body: {
           name: data.name,
           description: data.description,
-          category: data.category,
+          kind,
+          category,
           price: requireQty(data.price, 'El precio'),
           stock: requireQty(data.stock, 'La existencia'),
           minStock: requireQty(data.minStock, 'El mínimo'),
@@ -2201,7 +2248,7 @@ async function onSubmit(event) {
     }
     if (action === 'save-employee') {
       const payMode = form.elements.payMode?.value;
-      if (payMode !== 'porcentaje' && payMode !== 'salario' && payMode !== 'otros') throw new Error('Elige porcentaje, salario u otros.');
+      if (payMode !== 'porcentaje' && payMode !== 'salario' && payMode !== 'otros') throw new Error('Elige porcentaje, salario, o que él te pague.');
       const payload = {
         name: data.name,
         username: data.username,
@@ -2212,7 +2259,7 @@ async function onSubmit(event) {
         payAbsent: false,
         commissionPercent: payMode === 'porcentaje' ? requireQty(data.commissionPercent, 'El porcentaje') : 0,
         dailySalary: payMode === 'salario' ? requireQty(data.dailySalary, 'El salario del día') : 0,
-        otherAmount: payMode === 'otros' ? requireQty(data.otherAmount, 'El monto') : 0,
+        otherAmount: payMode === 'otros' ? requireQty(data.otherAmount, 'Cuánto te paga') : 0,
         absentPay: 0,
         hourlyRate: 0,
         active: Boolean(form.elements.active?.checked),
@@ -2277,6 +2324,13 @@ function onChange(event) {
   if (event.target.name === 'nightMode') {
     const label = event.target.closest('form')?.querySelector('[data-night-label]');
     if (label) label.textContent = event.target.value === 'salario' ? 'Salario de la noche' : 'Cuota de la noche';
+  }
+  if (event.target.name === 'kind') {
+    const other = document.getElementById('product-kind-other');
+    if (other) other.hidden = event.target.value !== 'otra';
+    const nameField = document.getElementById('product-name');
+    const label = nameField?.closest('label')?.querySelector('span');
+    if (label) label.textContent = event.target.value === 'llanta' ? 'Modelo' : 'Nombre';
   }
   if (event.target.name === 'payMode') {
     const mode = event.target.value;
