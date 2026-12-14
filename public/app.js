@@ -210,7 +210,7 @@ function payModeOf(emp) {
 function payLabel(emp) {
   const flags = payFlags(emp);
   if (flags.custom) return `${emp.otherNote || 'Otros'} · ${money(emp.otherPay || 0)} por día`;
-  if (flags.other) return `Te paga ${money(emp.otherAmount || 0)} por día`;
+  if (flags.other) return `Él paga ${money(emp.otherAmount || 0)} al negocio por día`;
   const parts = [];
   if (flags.percent) parts.push(`${percentLabel(emp.commissionPercent)} de las ventas`);
   if (flags.salary) parts.push(`Salario ${money(emp.dailySalary || 0)} por día`);
@@ -538,7 +538,7 @@ function homeManager() {
       if (flags.salary) bits.push(`Salario del día · ${money(day.salary)}`);
       if (flags.percent) bits.push(`${percentLabel(emp.commissionPercent)} del día · ${money(day.commission)}`);
       if (flags.custom) bits.push(`${emp.otherNote || 'Otros'} · ${money(day.custom)}`);
-      if (flags.other) bits.push(`Te paga · ${money(day.other)}`);
+      if (flags.other) bits.push(`Él paga ${money(day.other)} al negocio`);
       if (day.nightSalary > 0) bits.push(`Salario de la noche · ${money(day.nightSalary)}`);
       if (day.cover > 0) bits.push(`noche ${money(day.cover)}`);
       const dayPay = bits.join(' · ') || 'Sin pago de este día';
@@ -657,7 +657,7 @@ function employeeStrip() {
   return `<section class="strip">
     ${flags.salary ? `<div><span>Salario de este día</span><strong>${money(day.salary)}</strong></div>` : ''}
     ${flags.custom ? `<div><span>${esc(state.user.otherNote || 'Otros')}</span><strong>${money(day.custom)}</strong></div>` : ''}
-    ${flags.other ? `<div><span>Pagas por día</span><strong>${money(day.other)}</strong></div>` : ''}
+    ${flags.other ? `<div><span>Pagas al negocio</span><strong>${money(day.other)}</strong></div>` : ''}
     ${flags.percent ? `<div><span>Porcentaje de este día</span><strong>${money(day.commission)}</strong></div>` : ''}
     ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
     <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -936,7 +936,7 @@ function employeeCard(emp) {
       <div><span>Ventas del día</span><strong>${money(day.salesTotal)}</strong></div>
       ${flags.salary ? `<div><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
       ${flags.custom ? `<div><span>${esc(emp.otherNote || 'Otros')}</span><strong>${money(day.custom)}</strong></div>` : ''}
-      ${flags.other ? `<div><span>Te paga</span><strong>${money(day.other)}</strong></div>` : ''}
+      ${flags.other ? `<div><span>Él paga al negocio</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -957,7 +957,7 @@ function employeeDetail(emp, month) {
   const sales = [...month.allSales].sort(byDateDesc);
   return `<div class="detail">
     <h3>Ventas del día</h3>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${sale.payMode === 'salario' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${sale.payMode === 'salario' || sale.payMode === 'otros' ? '' : ` · ${percentLabel(sale.commissionPercent)}`}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' || sale.payMode === 'otros' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<p class="muted">Sin ventas en este día. Se registran en Registro de ventas.</p>'}
   </div>`;
 }
 
@@ -1003,7 +1003,7 @@ function commissionsPage() {
   if (flags.salary) leadParts.push(`Tu salario es ${money(state.user.dailySalary || 0)} por día.`);
   if (flags.percent) leadParts.push(`Te corresponde el ${percentLabel(state.user.commissionPercent)} de los servicios. La llanta no entra en ese porcentaje.`);
   if (flags.custom) leadParts.push(`${state.user.otherNote || 'Otros'}: ${money(state.user.otherPay || 0)} por día.`);
-  if (flags.other) leadParts.push(`Tú pagas ${money(state.user.otherAmount || 0)} por día. No es un salario.`);
+  if (flags.other) leadParts.push(`Tú pagas ${money(state.user.otherAmount || 0)} al negocio por día. No es un pago que te corresponda.`);
   const lead = leadParts.join(' ');
   const tonight = (state.nightDuties || []).find((item) => item.employeeId === state.user.id && item.date === state.day);
   return `${nightNote(state.user, state.day)}${tonight ? nightCard(tonight) : ''}${coverNotice(state.user.id, state.day)}
@@ -1011,7 +1011,7 @@ function commissionsPage() {
     <div class="stats">
       ${flags.salary ? `<div class="stat accent"><span>Salario del día</span><strong>${money(day.salary)}</strong></div>` : ''}
       ${flags.custom ? `<div class="stat accent"><span>${esc(state.user.otherNote || 'Otros')}</span><strong>${money(day.custom)}</strong></div>` : ''}
-      ${flags.other ? `<div class="stat accent"><span>Pagas por día</span><strong>${money(day.other)}</strong></div>` : ''}
+      ${flags.other ? `<div class="stat"><span>Pagas al negocio</span><strong>${money(day.other)}</strong></div>` : ''}
       ${flags.percent ? `<div class="stat${flags.salary ? '' : ' accent'}"><span>Porcentaje del día</span><strong>${money(day.commission)}</strong></div>` : ''}
       ${day.nightSalary > 0 ? `<div class="stat"><span>Salario de la noche</span><strong>${money(day.nightSalary)}</strong></div>` : ''}
       <div class="stat"><span>Propinas</span><strong>${money(day.tips)}</strong></div>
@@ -1020,7 +1020,7 @@ function commissionsPage() {
       ${day.tires > 0 ? `<div class="stat"><span>Llantas, para pagar aparte</span><strong>${money(day.tires)}</strong></div>` : ''}
     </div>
     <div class="section-head"><h2>Ventas del día</h2>${daySelect()}</div>
-    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
+    ${sales.length ? `<ul class="lines">${sales.map((sale) => `<li class="${sale.voided ? 'void' : ''}"><span>${formatDate(sale.date)} · ${esc(sayRin(sale.productName))} × ${qty(sale.quantity)}${tireAside(sale)}</span><span><strong>${money(sale.payMode === 'salario' || sale.payMode === 'otros' ? 0 : sale.commissionAmount)}</strong> ${canVoid(sale) ? `<button class="btn ghost small" type="button" data-action="void-sale" data-id="${esc(sale.id)}">Anular</button>` : (sale.voided ? '<small>Anulada</small>' : '')}</span></li>`).join('')}</ul>` : '<div class="empty">No hay ventas en este día.</div>'}`;
 }
 
 const METHOD_LABEL = { yappy: 'Yappy', yape: 'Yappy', efectivo: 'Efectivo', transferencia: 'Transferencia' };
@@ -1408,17 +1408,22 @@ function salesRegister() {
   const dayPay = collectedOf(daySales);
   const dayTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
   const tipsTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.tip) || 0), 0));
+  const owedFor = (emp, item) => {
+    const mode = emp ? payModeOf(emp) : 'porcentaje';
+    if (mode === 'otros') return item.tips;
+    if (mode === 'salario') return (Number(emp.dailySalary) || 0) + item.tips;
+    if (mode === 'otro') return (Number(emp.otherPay) || 0) + item.tips;
+    return item.pay + item.tips;
+  };
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
     const emp = state.employees.find((person) => person.id === item.id);
-    const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const base = mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otro' ? Number(emp.otherPay) || 0 : item.pay;
-    return sum + base + item.tips;
+    return sum + owedFor(emp, item);
   }, 0));
   const summary = [...people.values()].map((item) => {
     const emp = state.employees.find((person) => person.id === item.id);
     const mode = emp ? payModeOf(emp) : 'porcentaje';
-    const amount = (mode === 'salario' ? Number(emp.dailySalary) || 0 : mode === 'otro' ? Number(emp.otherPay) || 0 : mode === 'otros' ? 0 : item.pay) + item.tips;
-    const label = mode === 'salario' ? 'salario' : mode === 'otro' ? (emp.otherNote || 'otros') : mode === 'otros' ? `te paga ${money(Number(emp.otherAmount) || 0)}` : 'porcentaje';
+    const amount = owedFor(emp, item);
+    const label = mode === 'salario' ? 'salario' : mode === 'otro' ? (emp.otherNote || 'otros') : mode === 'otros' ? `paga ${money(Number(emp.otherAmount) || 0)} al negocio` : 'porcentaje';
     return `<div class="stat accent"><span>${esc(item.name)} · ${item.count} · ${label}${item.tips ? ` · propina ${money(item.tips)}` : ''}</span><strong>${money(roundMoney(amount))}</strong></div>`;
   }).join('');
   const waiting = state.sales.filter((sale) => String(sale.date || '') < todayISO()).length;
@@ -1443,7 +1448,7 @@ function salesRegister() {
         <td data-label="Propina">${money(sale.tip || 0)}</td>
         <td data-label="Pago">${paymentText(sale)}</td>
         <td data-label="Total">${money(sale.total)}</td>
-        <td data-label="Porcentaje">${money(sale.voided || sale.payMode === 'salario' ? 0 : sale.commissionAmount)}${tireAside(sale)}</td>
+        <td data-label="Porcentaje">${money(sale.voided || sale.payMode === 'salario' || sale.payMode === 'otros' ? 0 : sale.commissionAmount)}${tireAside(sale)}</td>
         <td class="actions" data-label="Acciones">${sale.voided ? '<small>Anulada</small>' : `<button class="btn ghost small" type="button" data-action="delete-sale" data-id="${esc(sale.id)}">Quitar</button>`}</td>
       </tr>`).join('')}</tbody>
     </table></div>`     : '<div class="empty">No hay ventas en este día.</div>';
