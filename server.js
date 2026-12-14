@@ -193,15 +193,17 @@ function isOn(value) {
 }
 
 function payChoices(user) {
-  if (user && user.payMode === 'otros') return { payPercent: false, paySalary: false, payAbsent: false, other: true };
+  if (user && user.payMode === 'otro') return { payPercent: false, paySalary: false, payAbsent: false, other: false, custom: true };
+  if (user && user.payMode === 'otros') return { payPercent: false, paySalary: false, payAbsent: false, other: true, custom: false };
   if (user && (user.payPercent === true || user.payPercent === false || user.paySalary === true || user.paySalary === false || user.payAbsent === true)) {
-    return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true, other: false };
+    return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true, other: false, custom: false };
   }
   return {
-    payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente' && user.payMode !== 'otros'),
+    payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente' && user.payMode !== 'otros' && user.payMode !== 'otro'),
     paySalary: Boolean(user && user.payMode === 'salario'),
     payAbsent: false,
     other: false,
+    custom: false,
   };
 }
 
@@ -211,7 +213,7 @@ function earnsPercent(employee) {
 
 function publicUser(user) {
   const choices = payChoices(user);
-  const payMode = choices.other ? 'otros' : choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
+  const payMode = choices.custom ? 'otro' : choices.other ? 'otros' : choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
   return {
     id: user.id,
     name: user.name,
@@ -224,6 +226,8 @@ function publicUser(user) {
     absentPay: Number(user.absentPay) || 0,
     dailySalary: user.dailySalary || 0,
     otherAmount: user.otherAmount || 0,
+    otherNote: user.otherNote || '',
+    otherPay: user.otherPay || 0,
     commissionPercent: user.commissionPercent || 0,
     hourlyRate: user.hourlyRate || 0,
     active: user.active !== false,
@@ -519,7 +523,12 @@ function mergeMissing(base, extra) {
       return;
     }
     const next = String(user.passwordHash || '');
-    if (next.startsWith('pbkdf2:') && !String(found.passwordHash || '').startsWith('pbkdf2:')) found.passwordHash = user.passwordHash;
+    const incomingAt = Date.parse(user.passwordSetAt || '') || 0;
+    const foundAt = Date.parse(found.passwordSetAt || '') || 0;
+    if (next.startsWith('pbkdf2:') && (!String(found.passwordHash || '').startsWith('pbkdf2:') || incomingAt > foundAt)) {
+      found.passwordHash = next;
+      if (user.passwordSetAt) found.passwordSetAt = user.passwordSetAt;
+    }
   });
   ['products', 'sales', 'payments', 'shifts', 'nightDuties'].forEach((key) => {
     base[key] ||= [];
@@ -571,7 +580,7 @@ async function pushShared() {
     data = await scriptData({ action: 'save', revision, db: JSON.parse(JSON.stringify(db)) });
   } catch (error) {
     console.error(error.message);
-    return;
+    return false;
   }
   if (data.conflict && data.db && Array.isArray(data.db.users)) {
     const remote = data.db;
@@ -583,12 +592,26 @@ async function pushShared() {
       data = await scriptData({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
     } catch (error) {
       console.error(error.message);
-      return;
+      return false;
+    }
+    if (data.conflict && data.db && Array.isArray(data.db.users)) {
+      const ours = JSON.parse(JSON.stringify(db));
+      const latest = data.db;
+      mergeMissing(latest, ours);
+      db = latest;
+      ensure();
+      try {
+        data = await scriptData({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+      } catch (error) {
+        console.error(error.message);
+        return false;
+      }
     }
   }
-  if (!data.ok || typeof data.revision !== 'number') return;
+  if (!data.ok || typeof data.revision !== 'number') return false;
   db.revision = data.revision;
   persistSync();
+  return true;
 }
 
 async function pullShared() {
@@ -650,10 +673,9 @@ async function syncOnStart() {
 function persist() {
   persistSync();
   pendingPush += 1;
-  enqueue(async () => {
-    try { await pushShared(); } finally { pendingPush -= 1; }
+  return enqueue(async () => {
+    try { return await pushShared(); } finally { pendingPush -= 1; }
   });
-  return Promise.resolve();
 }
 
 function defaultServices() {
@@ -1315,9 +1337,10 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'POST' && pathname === '/api/login') {
     const ip = clientIp(req);
     if (tooMany(ip)) throw httpError(429, 'Demasiados intentos. Espera un minuto.');
+    await pullShared().catch(() => {});
     const username = cleanText(body.username, 40).toLowerCase();
     const password = String(body.password || '');
-    const user = db.users.find((item) => item.username === username);
+    const user = db.users.find((item) => String(item.username || '').toLowerCase() === username);
     if (!user || user.active === false || !verifyPassword(password, user.passwordHash)) {
       markFailure(ip);
       throw httpError(401, 'Usuario o contraseña incorrectos.');
@@ -1526,7 +1549,12 @@ async function handleApi(req, res, pathname) {
     employee.demo = false;
     employee.createdAt = new Date().toISOString();
     db.users.push(employee);
-    await persist();
+    const saved = await persist();
+    if (saved === false) {
+      db.users = db.users.filter((item) => item.id !== employee.id);
+      persistSync();
+      throw httpError(400, 'No se pudo guardar la cuenta. Inténtalo de nuevo.');
+    }
     return send(res, 200, payloadFor(user));
   }
 
@@ -1561,9 +1589,13 @@ async function handleApi(req, res, pathname) {
     employee.absentPay = next.absentPay;
     employee.dailySalary = next.dailySalary;
     employee.otherAmount = next.otherAmount;
+    employee.otherNote = next.otherNote;
+    employee.otherPay = next.otherPay;
     employee.active = next.active;
     if (next.passwordHash) employee.passwordHash = next.passwordHash;
-    await persist();
+    if (next.passwordSetAt) employee.passwordSetAt = next.passwordSetAt;
+    const saved = await persist();
+    if (saved === false) throw httpError(400, 'No se pudo guardar la cuenta. Inténtalo de nuevo.');
     return send(res, 200, payloadFor(user));
   }
 
@@ -1867,11 +1899,11 @@ function employeeFromBody(body, { creating, current }) {
   if (password && (password.length < 4 || password.length > 72)) {
     throw httpError(400, 'La contraseña debe tener al menos 4 caracteres.');
   }
-  let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' || body.payMode === 'otros' ? body.payMode : '';
+  let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' || body.payMode === 'otros' || body.payMode === 'otro' ? body.payMode : '';
   if (!payMode) {
     const payPercent = isOn(body.payPercent);
     const paySalary = isOn(body.paySalary);
-    if (payPercent === paySalary) throw httpError(400, 'Elige porcentaje, salario u otros.');
+    if (payPercent === paySalary) throw httpError(400, 'Elige porcentaje, salario, que él te pague, u otros.');
     payMode = payPercent ? 'porcentaje' : 'salario';
   }
   const payPercent = payMode === 'porcentaje';
@@ -1881,6 +1913,11 @@ function employeeFromBody(body, { creating, current }) {
     : 0;
   const otherAmount = payMode === 'otros'
     ? cleanNumber(body.otherAmount, { min: 0.01, max: 100000000, label: 'El monto' })
+    : 0;
+  const otherNote = payMode === 'otro' ? cleanText(body.otherNote, 80) : '';
+  if (payMode === 'otro' && otherNote.length < 2) throw httpError(400, 'Escribe qué es ese pago.');
+  const otherPay = payMode === 'otro'
+    ? cleanNumber(body.otherPay, { min: 0.01, max: 100000000, label: 'El monto' })
     : 0;
   const commissionPercent = payPercent
     ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
@@ -1897,10 +1934,13 @@ function employeeFromBody(body, { creating, current }) {
     absentPay,
     dailySalary,
     otherAmount,
+    otherNote,
+    otherPay,
     commissionPercent,
     hourlyRate: 0,
     active: body.active !== false && body.active !== 'false',
     passwordHash: password ? hashPassword(password) : current ? current.passwordHash : '',
+    passwordSetAt: password ? new Date().toISOString() : (current && current.passwordSetAt) || '',
   };
 }
 

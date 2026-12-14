@@ -152,15 +152,17 @@
   }
 
   function payChoices(user) {
-    if (user && user.payMode === 'otros') return { payPercent: false, paySalary: false, payAbsent: false, other: true };
+    if (user && user.payMode === 'otro') return { payPercent: false, paySalary: false, payAbsent: false, other: false, custom: true };
+    if (user && user.payMode === 'otros') return { payPercent: false, paySalary: false, payAbsent: false, other: true, custom: false };
     if (user && (user.payPercent === true || user.payPercent === false || user.paySalary === true || user.paySalary === false || user.payAbsent === true)) {
-      return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true, other: false };
+      return { payPercent: user.payPercent === true, paySalary: user.paySalary === true, payAbsent: user.payAbsent === true, other: false, custom: false };
     }
     return {
-      payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente' && user.payMode !== 'otros'),
+      payPercent: !user || (user.payMode !== 'salario' && user.payMode !== 'ausente' && user.payMode !== 'otros' && user.payMode !== 'otro'),
       paySalary: Boolean(user && user.payMode === 'salario'),
       payAbsent: false,
       other: false,
+      custom: false,
     };
   }
 
@@ -170,7 +172,7 @@
 
   function publicUser(user) {
     const choices = payChoices(user);
-    const payMode = choices.other ? 'otros' : choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
+    const payMode = choices.custom ? 'otro' : choices.other ? 'otros' : choices.payPercent ? 'porcentaje' : choices.paySalary ? 'salario' : 'ausente';
     return {
       id: user.id,
       name: user.name,
@@ -183,6 +185,8 @@
       absentPay: Number(user.absentPay) || 0,
       dailySalary: user.dailySalary || 0,
       otherAmount: user.otherAmount || 0,
+      otherNote: user.otherNote || '',
+      otherPay: user.otherPay || 0,
       commissionPercent: user.commissionPercent || 0,
       hourlyRate: user.hourlyRate || 0,
       active: user.active !== false,
@@ -399,7 +403,12 @@
         return;
       }
       const next = String(user.passwordHash || '');
-      if (next.startsWith('pbkdf2:') && !String(found.passwordHash || '').startsWith('pbkdf2:')) found.passwordHash = user.passwordHash;
+      const incomingAt = Date.parse(user.passwordSetAt || '') || 0;
+      const foundAt = Date.parse(found.passwordSetAt || '') || 0;
+      if (next.startsWith('pbkdf2:') && (!String(found.passwordHash || '').startsWith('pbkdf2:') || incomingAt > foundAt)) {
+        found.passwordHash = next;
+        if (user.passwordSetAt) found.passwordSetAt = user.passwordSetAt;
+      }
     });
     ['products', 'sales', 'payments', 'shifts', 'nightDuties'].forEach((key) => {
       base[key] ||= [];
@@ -512,7 +521,7 @@
     try {
       data = await scriptCall({ action: 'save', revision, db: JSON.parse(JSON.stringify(db)) });
     } catch {
-      return;
+      return false;
     }
     if (data.conflict && data.db && Array.isArray(data.db.users)) {
       const remote = prepare(data.db);
@@ -523,34 +532,26 @@
       try {
         data = await scriptCall({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
       } catch {
-        return;
+        return false;
       }
       if (data.conflict && data.db && Array.isArray(data.db.users)) {
-        const kept = (db.deletedUsers || []).slice();
-        db = prepare(data.db);
-        const removed = applyKept(db, kept);
-        remember();
-        if (removed) {
-          try { localStorage.setItem(DIRTY_KEY, '1'); } catch { /* se reintenta al abrir */ }
-          const again = await scriptCall({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
-          if (again.ok && typeof again.revision === 'number') {
-            db.revision = again.revision;
-            try { localStorage.removeItem(DIRTY_KEY); } catch { /* ya se subió */ }
-            remember();
-          }
-        } else {
-          try { localStorage.removeItem(DIRTY_KEY); } catch { /* se usa la copia que llegó */ }
+        const ours = JSON.parse(JSON.stringify(db));
+        const remote = prepare(data.db);
+        mergeMissing(remote, ours);
+        db = remote;
+        try {
+          data = await scriptCall({ action: 'save', revision: Number(db.revision) || 0, db: JSON.parse(JSON.stringify(db)) });
+        } catch {
+          return false;
         }
-        syncedAt = Date.now();
-        notify();
-        return;
       }
     }
-    if (!data.ok || typeof data.revision !== 'number') return;
+    if (!data.ok || typeof data.revision !== 'number') return false;
     db.revision = data.revision;
     try { localStorage.removeItem(DIRTY_KEY); } catch { /* ya se subió */ }
     remember();
     syncedAt = Date.now();
+    return true;
   }
 
   let reconciling = false;
@@ -753,11 +754,11 @@
     const password = String(body.password || '');
     if (creating && password.length < 4) fail(400, 'La contraseña debe tener al menos 4 caracteres.');
     if (password && (password.length < 4 || password.length > 72)) fail(400, 'La contraseña debe tener al menos 4 caracteres.');
-    let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' || body.payMode === 'otros' ? body.payMode : '';
+    let payMode = body.payMode === 'salario' || body.payMode === 'porcentaje' || body.payMode === 'otros' || body.payMode === 'otro' ? body.payMode : '';
     if (!payMode) {
       const markedPercent = isOn(body.payPercent);
       const markedSalary = isOn(body.paySalary);
-      if (markedPercent === markedSalary) fail(400, 'Elige porcentaje, salario u otros.');
+      if (markedPercent === markedSalary) fail(400, 'Elige porcentaje, salario, que él te pague, u otros.');
       payMode = markedPercent ? 'porcentaje' : 'salario';
     }
     const payPercent = payMode === 'porcentaje';
@@ -767,6 +768,11 @@
       : 0;
     const otherAmount = payMode === 'otros'
       ? cleanNumber(body.otherAmount, { min: 0.01, max: 100000000, label: 'El monto' })
+      : 0;
+    const otherNote = payMode === 'otro' ? cleanText(body.otherNote, 80) : '';
+    if (payMode === 'otro' && otherNote.length < 2) fail(400, 'Escribe qué es ese pago.');
+    const otherPay = payMode === 'otro'
+      ? cleanNumber(body.otherPay, { min: 0.01, max: 100000000, label: 'El monto' })
       : 0;
     const commissionPercent = payPercent
       ? cleanNumber(body.commissionPercent, { min: 0, max: 100, label: 'El porcentaje' })
@@ -783,10 +789,13 @@
       absentPay,
       dailySalary,
       otherAmount,
+      otherNote,
+      otherPay,
       commissionPercent,
       hourlyRate: 0,
       active: body.active !== false && body.active !== 'false',
       passwordHash: password ? await hashPassword(password) : current.passwordHash,
+      passwordSetAt: password ? new Date().toISOString() : (current && current.passwordSetAt) || '',
     };
   }
 
@@ -1028,10 +1037,27 @@
     if (!(method === 'POST' && pathname === '/api/login')) pullLatest();
     if (method === 'POST' && pathname === '/api/login') {
       const username = cleanText(body.username, 40).toLowerCase();
-      const user = db.users.find((item) => item.username === username);
-      if (!user || user.active === false || !(await verifyPassword(String(body.password || ''), user.passwordHash))) {
-        fail(401, 'Usuario o contraseña incorrectos.');
+      const password = String(body.password || '');
+      let user = (db.users || []).find((item) => String(item.username || '').toLowerCase() === username);
+      if (user && user.active !== false && await verifyPassword(password, user.passwordHash)) {
+        sessionStorage.setItem(SID_KEY, user.id);
+        return payloadFor(user);
       }
+      let remoteUser = null;
+      try {
+        const data = await scriptCall({ action: 'load' });
+        const remoteUsers = data && data.ok && data.db && Array.isArray(data.db.users) ? data.db.users : [];
+        remoteUser = remoteUsers.find((item) => String(item.username || '').toLowerCase() === username) || null;
+        if (remoteUser && !user) {
+          db.users.push(remoteUser);
+          user = remoteUser;
+        }
+      } catch { /* este teléfono sigue con su copia */ }
+      const remoteOk = Boolean(remoteUser && remoteUser.active !== false && await verifyPassword(password, remoteUser.passwordHash));
+      if (!remoteOk || !user || user.active === false) fail(401, 'Usuario o contraseña incorrectos.');
+      user.passwordHash = remoteUser.passwordHash;
+      if (remoteUser.passwordSetAt) user.passwordSetAt = remoteUser.passwordSetAt;
+      remember();
       sessionStorage.setItem(SID_KEY, user.id);
       return payloadFor(user);
     }
@@ -1183,7 +1209,12 @@
       employee.demo = false;
       employee.createdAt = new Date().toISOString();
       db.users.push(employee);
-      await save();
+      const saved = await save();
+      if (saved === false) {
+        db.users = db.users.filter((item) => item.id !== employee.id);
+        remember();
+        fail(400, 'No se pudo guardar la cuenta. Inténtalo de nuevo.');
+      }
       return payloadFor(user);
     }
 
@@ -1213,12 +1244,16 @@
         absentPay: next.absentPay,
         dailySalary: next.dailySalary,
         otherAmount: next.otherAmount,
+        otherNote: next.otherNote,
+        otherPay: next.otherPay,
         commissionPercent: next.commissionPercent,
         hourlyRate: next.hourlyRate,
         active: next.active,
         passwordHash: next.passwordHash,
+        passwordSetAt: next.passwordSetAt,
       });
-      await save();
+      const saved = await save();
+      if (saved === false) fail(400, 'No se pudo guardar la cuenta. Inténtalo de nuevo.');
       return payloadFor(user);
     }
 
