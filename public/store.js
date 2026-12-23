@@ -958,6 +958,7 @@
         : '';
       return {
         id: sale.id,
+        branch: sale.branch || 'Tumba Muerto',
         date: sale.date,
         weekday,
         time: sale.createdAt ? new Date(sale.createdAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '',
@@ -1322,6 +1323,7 @@
         description,
         carModel,
         shift,
+        branch: cleanText(body.branch, 30) || 'Tumba Muerto',
         discount,
         tip,
         payments: cleanPayments,

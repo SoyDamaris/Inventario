@@ -1025,6 +1025,13 @@ function commissionsPage() {
 
 const METHOD_LABEL = { yappy: 'Yappy', yape: 'Yappy', efectivo: 'Efectivo', transferencia: 'Transferencia' };
 const PAY_METHODS = ['yappy', 'efectivo', 'transferencia'];
+const SUCURSALES = ['Tumba Muerto', 'Milla 8', 'Las Lajas'];
+let sucursal = '';
+try { sucursal = localStorage.getItem('go-sucursal') || ''; } catch {}
+function campoSucursal() {
+  const opciones = SUCURSALES.map((n) => '<option' + (n === sucursal ? ' selected' : '') + '>' + n + '</option>').join('');
+  return '<label class="field"><span>Sucursal</span><select id="sale-branch" required><option value="">Elige</option>' + opciones + '</select></label>';
+}
 
 function catalog() {
   return state.catalogDraft || state.settings.catalog || { patchExtra: 2, sections: [] };
@@ -1583,6 +1590,7 @@ function saleFloat() {
       <label><input type="radio" name="shift" value="noche" ${draft.shift === 'noche' ? 'checked' : ''}> Noche</label>
     </div>
     ${who}
+    ${campoSucursal()}
     ${lines}
     <label class="field"><span>Agregar otro servicio del mismo carro</span><select id="extra-service">${choices}</select></label>
     <button class="btn ghost small" type="button" data-action="add-service">Agregar servicio</button>
@@ -2192,6 +2200,7 @@ async function onSubmit(event) {
           extraValves: valves || 0,
           carModel: draft.carModel,
           shift,
+          branch: sucursal,
           discount,
           tip,
           payments,
@@ -2348,6 +2357,10 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (event.target.id === 'sale-branch') {
+    sucursal = event.target.value;
+    try { localStorage.setItem('go-sucursal', sucursal); } catch {}
+  }
   if (event.target.id === 'day') {
     state.day = event.target.value || todayISO();
     render();

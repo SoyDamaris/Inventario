@@ -2,6 +2,11 @@ var FOLDER = 'GO Services';
 var MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 var WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 var HEADERS = ['Id', 'Día', 'Semana', 'Fecha', 'Hora', 'Empleado', 'Servicio', 'Rin', 'Parches', 'Válvulas', 'Modelo', 'Descripción', 'Pago', 'Total', 'Porcentaje', 'Estado', 'Turno', 'Descuento', 'Propina'];
+var SUCURSALES = ['Tumba Muerto', 'Milla 8', 'Las Lajas'];
+function nombreLibro_(year, branch) {
+  if (branch === 'Milla 8' || branch === 'Las Lajas') return 'Ventas ' + year + ' - ' + branch;
+  return 'Ventas ' + year;
+}
 
 function doPost(e) {
   var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
@@ -22,7 +27,7 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'ocupado' })).setMimeType(ContentService.MimeType.JSON);
   }
   try {
-    var removed = quitarPruebas_();
+    var removed = 0;
     var folder = folderByName_();
     var touched = {};
     var written = [];
@@ -32,7 +37,7 @@ function doPost(e) {
       var monthIndex = Number(parts[1]) - 1;
       var day = Number(parts[2]) || 1;
       if (!(monthIndex >= 0 && monthIndex <= 11)) return;
-      var book = spreadsheet_(folder, 'Ventas ' + year);
+      var book = spreadsheet_(folder, nombreLibro_(year, sale.branch));
       if (year === '2026') preparar2026_(book);
       var sheet = monthSheet_(book, monthIndex);
       touched[book.getId() + '|' + sheet.getName()] = sheet;
@@ -269,41 +274,38 @@ function pagosDe_(text) {
 
 function totalesLibro_() {
   var folder = folderByName_();
-  var year = new Date().getFullYear();
-  var files = folder.getFilesByName('Ventas ' + year);
-  if (!files.hasNext()) return { ok: false, error: 'sin hoja' };
-  var book = SpreadsheetApp.open(files.next());
   var now = new Date();
-  var months = {};
-  var days = {};
-  MONTHS.forEach(function(name, index) {
-    var sheet = book.getSheetByName(name);
-    var key = year + '-' + ('0' + (index + 1)).slice(-2);
-    var yappy = 0;
-    var efectivo = 0;
-    if (sheet) {
+  var year = now.getFullYear();
+  var months = {}, days = {}, found = false;
+  SUCURSALES.forEach(function(branch) {
+    var files = folder.getFilesByName(nombreLibro_(year, branch));
+    if (!files.hasNext()) return;
+    found = true;
+    var book = SpreadsheetApp.open(files.next());
+    MONTHS.forEach(function(name, index) {
+      var key = year + '-' + ('0' + (index + 1)).slice(-2);
+      if (!months[key]) months[key] = { yappy: 0, efectivo: 0 };
+      var sheet = book.getSheetByName(name);
+      if (!sheet) return;
       var header = headerRow_(sheet);
       var last = sheet.getLastRow();
-      if (header && last > header) {
-        var values = sheet.getRange(header + 1, 1, last - header, HEADERS.length).getValues();
-        var limit = now.getMonth() === index ? now.getDate() : 31;
-        values.forEach(function(row) {
-          if (String(row[15]) === 'Anulada') return;
-          var rowDay = rowDay_(row);
-          if (!rowDay || rowDay > limit) return;
-          var pay = pagosDe_(row[12]);
-          var date = year + '-' + ('0' + (index + 1)).slice(-2) + '-' + ('0' + rowDay).slice(-2);
-          if (!days[date]) days[date] = { yappy: 0, efectivo: 0 };
-          days[date].yappy = round2_(days[date].yappy + pay.yappy);
-          days[date].efectivo = round2_(days[date].efectivo + pay.efectivo);
-          yappy += pay.yappy;
-          efectivo += pay.efectivo;
+      if (!header || last <= header) return;
+      var limit = now.getMonth() === index ? now.getDate() : 31;
+      sheet.getRange(header + 1, 1, last - header, HEADERS.length).getValues().forEach(function(row) {
+        if (String(row[15]) === 'Anulada') return;
+        var day = rowDay_(row);
+        if (!day || day > limit) return;
+        var pay = pagosDe_(row[12]);
+        var date = key + '-' + ('0' + day).slice(-2);
+        if (!days[date]) days[date] = { yappy: 0, efectivo: 0 };
+        ['yappy', 'efectivo'].forEach(function(m) {
+          days[date][m] = round2_(days[date][m] + pay[m]);
+          months[key][m] = round2_(months[key][m] + pay[m]);
         });
-      }
-    }
-    months[key] = { yappy: round2_(yappy), efectivo: round2_(efectivo) };
+      });
+    });
   });
-  return { ok: true, months: months, days: days };
+  return found ? { ok: true, months: months, days: days } : { ok: false, error: 'sin hoja' };
 }
 
 function resumenLibro_() {

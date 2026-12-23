@@ -1213,6 +1213,7 @@ function sheetSale(sale) {
     : '';
   return {
     id: sale.id,
+    branch: sale.branch || 'Tumba Muerto',
     date: sale.date,
     weekday,
     time,
@@ -1752,6 +1753,7 @@ async function handleApi(req, res, pathname) {
       description,
       carModel,
       shift,
+      branch: cleanText(body.branch, 30) || 'Tumba Muerto',
       discount,
       tip,
       payments: cleanPayments,
