@@ -5,10 +5,14 @@
   const browserStore = host === 'github.io' || host.endsWith('.github.io');
   if (!browserStore) return;
 
-  const DB_KEY = 'go-services-db';
-  const SID_KEY = 'go-services-sid';
-  const ADOPTED_KEY = 'go-shared-adopted';
-  const DIRTY_KEY = 'go-shared-dirty';
+  let SUCURSAL = 'Tumba Muerto';
+  try { SUCURSAL = localStorage.getItem('go-sucursal-sitio') || SUCURSAL; } catch {}
+  const PRINCIPAL = SUCURSAL === 'Tumba Muerto';
+  const SUF = PRINCIPAL ? '' : '-' + SUCURSAL.replace(/ /g, '');
+  const DB_KEY = 'go-services-db' + SUF;
+  const SID_KEY = 'go-services-sid' + SUF;
+  const ADOPTED_KEY = 'go-shared-adopted' + SUF;
+  const DIRTY_KEY = 'go-shared-dirty' + SUF;
   const nativeFetch = window.fetch.bind(window);
   const PATCH_EXTRA = 2;
   const VALVE_EXTRA = 2;
@@ -494,7 +498,7 @@
     const response = await nativeFetch(SHEET_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(PRINCIPAL ? payload : { ...payload, action: payload.action + 'Sucursal', branch: SUCURSAL }),
     });
     const text = await response.text();
     try { return JSON.parse(text); } catch { return {}; }
@@ -629,7 +633,7 @@
     const run = pushQueue.then(() => reconcileNow());
     pushQueue = run.catch(() => {});
     await run;
-    if (!db || !Array.isArray(db.users) || !db.users.length) await seed();
+    if (!db || !Array.isArray(db.users) || !db.users.length) { if (!PRINCIPAL) fail(503, 'No se pudo cargar la sucursal. Revisa el internet y recarga.'); await seed(); }
   }
 
   function payloadFor(user) {
@@ -1323,7 +1327,7 @@
         description,
         carModel,
         shift,
-        branch: cleanText(body.branch, 30) || 'Tumba Muerto',
+        branch: SUCURSAL,
         discount,
         tip,
         payments: cleanPayments,

@@ -460,6 +460,7 @@ function loginView() {
         <p class="kicker">Entrada</p>
         <h2>Iniciar sesión</h2>
         <p class="muted">La cuenta decide si entras como gerencia o como empleado.</p>
+        ${selectorSucursal()}
         <label class="field"><span>Usuario</span><input id="username" name="username" autocomplete="username" value="${esc(state.loginUser)}" required></label>
         <label class="field"><span>Contraseña</span>
           <span class="secret"><input id="login-password" name="password" type="password" autocomplete="current-password" required><button class="btn ghost small" type="button" data-action="toggle-password">Ver</button></span>
@@ -477,7 +478,7 @@ function shell() {
   )).join('');
   return `<div class="app">
     <aside class="sidebar">
-      <div class="brand"><span class="logo-plate"><img class="logo" src="logo.png" alt="GO Services"></span><span><strong>${esc(state.settings.businessName)}</strong><small>${state.user.role === 'gerente' ? 'Gerencia' : 'Empleado'}</small></span></div>
+      <div class="brand"><span class="logo-plate"><img class="logo" src="logo.png" alt="GO Services"></span><span><strong>${esc(state.settings.businessName)}</strong><small>${state.user.role === 'gerente' ? 'Gerencia' : 'Empleado'} · ${sucursal}</small></span></div>
       <nav class="nav">${nav}</nav>
       <div class="sidefoot">
         <div><strong>${esc(state.user.name)}</strong><small>@${esc(state.user.username)}</small></div>
@@ -1026,11 +1027,16 @@ function commissionsPage() {
 const METHOD_LABEL = { yappy: 'Yappy', yape: 'Yappy', efectivo: 'Efectivo', transferencia: 'Transferencia' };
 const PAY_METHODS = ['yappy', 'efectivo', 'transferencia'];
 const SUCURSALES = ['Tumba Muerto', 'Milla 8', 'Las Lajas'];
-let sucursal = '';
-try { sucursal = localStorage.getItem('go-sucursal') || ''; } catch {}
-function campoSucursal() {
+const EN_GITHUB = location.hostname.endsWith('github.io');
+let sucursal = 'Tumba Muerto';
+try { if (EN_GITHUB) sucursal = localStorage.getItem('go-sucursal-sitio') || sucursal; } catch {}
+function selectorSucursal() {
+  if (!EN_GITHUB) return '';
   const opciones = SUCURSALES.map((n) => '<option' + (n === sucursal ? ' selected' : '') + '>' + n + '</option>').join('');
-  return '<label class="field"><span>Sucursal</span><select id="sale-branch" required><option value="">Elige</option>' + opciones + '</select></label>';
+  return '<label class="field"><span>Sucursal</span><select id="login-branch">' + opciones + '</select></label>';
+}
+function campoSucursal() {
+  return '<p class="muted">Sucursal: ' + sucursal + '</p>';
 }
 
 function catalog() {
@@ -2357,9 +2363,10 @@ function onInput(event) {
 }
 
 function onChange(event) {
-  if (event.target.id === 'sale-branch') {
-    sucursal = event.target.value;
-    try { localStorage.setItem('go-sucursal', sucursal); } catch {}
+  if (event.target.id === 'login-branch') {
+    try { localStorage.setItem('go-sucursal-sitio', event.target.value); } catch {}
+    location.reload();
+    return;
   }
   if (event.target.id === 'day') {
     state.day = event.target.value || todayISO();

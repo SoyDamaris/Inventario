@@ -11,6 +11,12 @@ function nombreLibro_(year, branch) {
 function doPost(e) {
   var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var data = JSON.parse(raw);
+  if (/Sucursal$/.test(data.action || '')) {
+    if (data.branch !== 'Milla 8' && data.branch !== 'Las Lajas') return ContentService.createTextOutput('{"ok":false}');
+    data.action = data.action.replace(/Sucursal$/, '');
+  } else {
+    data.branch = '';
+  }
   if (data.action === 'load' || data.action === 'save') {
     return ContentService.createTextOutput(JSON.stringify(shopDb_(data))).setMimeType(ContentService.MimeType.JSON);
   }
@@ -18,7 +24,7 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify(resumenLibro_())).setMimeType(ContentService.MimeType.JSON);
   }
   if (data.action === 'totales') {
-    return ContentService.createTextOutput(JSON.stringify(totalesLibro_())).setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(JSON.stringify(totalesLibro_(data.branch))).setMimeType(ContentService.MimeType.JSON);
   }
   var lock = LockService.getScriptLock();
   try {
@@ -105,7 +111,7 @@ function shopDb_(data) {
     return { ok: false, error: 'ocupado' };
   }
   try {
-    var file = shopFile_();
+    var file = shopFile_(data.branch);
     var current = readShop_(file);
     if (data.action === 'load') return { ok: true, db: current };
     var sent = data.db;
@@ -123,11 +129,22 @@ function shopDb_(data) {
   }
 }
 
-function shopFile_() {
+function shopFile_(branch) {
   var folder = folderByName_();
-  var files = folder.getFilesByName('Inventario.json');
+  var extra = branch === 'Milla 8' || branch === 'Las Lajas';
+  var name = extra ? 'Inventario - ' + branch + '.json' : 'Inventario.json';
+  var files = folder.getFilesByName(name);
   if (files.hasNext()) return files.next();
-  return folder.createFile('Inventario.json', '{"users":[]}', MimeType.PLAIN_TEXT);
+  var inicio = extra ? nuevaSucursal_(readShop_(shopFile_())) : { users: [] };
+  return folder.createFile(name, JSON.stringify(inicio), MimeType.PLAIN_TEXT);
+}
+
+// Una sucursal nueva copia precios y gerente; empieza sin inventario, ventas ni empleados.
+function nuevaSucursal_(principal) {
+  var settings = JSON.parse(JSON.stringify(principal.settings || {}));
+  ((settings.catalog || {}).sections || []).forEach(function(s) { if (s.id === 'venta_llanta') s.items = []; });
+  var gerentes = (principal.users || []).filter(function(u) { return u.role === 'gerente'; });
+  return { settings: settings, users: gerentes, products: [], sales: [], payments: [], shifts: [], nightDuties: [], movements: [], revision: 1 };
 }
 
 function readShop_(file) {
@@ -272,12 +289,12 @@ function pagosDe_(text) {
   return box;
 }
 
-function totalesLibro_() {
+function totalesLibro_(pedida) {
   var folder = folderByName_();
   var now = new Date();
   var year = now.getFullYear();
   var months = {}, days = {}, found = false;
-  SUCURSALES.forEach(function(branch) {
+  [pedida || 'Tumba Muerto'].forEach(function(branch) {
     var files = folder.getFilesByName(nombreLibro_(year, branch));
     if (!files.hasNext()) return;
     found = true;
