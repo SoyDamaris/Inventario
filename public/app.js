@@ -385,6 +385,19 @@ async function api(path, options = {}) {
   return data;
 }
 
+// Una venta de "Otros" sin valor, pero con pago anotado, vale lo que se cobró.
+function withPaidTotal(sale) {
+  if (!sale || Number(sale.total) > 0 || Number(sale.discount) > 0) return sale;
+  const paid = roundMoney((sale.payments || []).reduce((sum, pay) => sum + (Number(pay && pay.amount) || 0), 0));
+  if (!(paid > 0)) return sale;
+  const fixed = { ...sale, total: paid, unitPrice: paid };
+  if (sale.payMode === 'porcentaje') {
+    fixed.commissionBase = roundMoney(Math.max(0, paid - tireAmountOf(sale)));
+    fixed.commissionAmount = roundMoney(fixed.commissionBase * (Number(sale.commissionPercent) || 0) / 100);
+  }
+  return fixed;
+}
+
 function apply(data) {
   state.user = data.user;
   state.settings = data.settings;
@@ -392,7 +405,7 @@ function apply(data) {
   state.employees = data.employees || [];
   state.shifts = data.shifts || [];
   state.nightDuties = data.nightDuties || [];
-  state.sales = data.sales || [];
+  state.sales = (data.sales || []).map(withPaidTotal);
   state.payments = data.payments || [];
   state.movements = data.movements || [];
   state.sheetMonths = data.sheetMonths || {};
@@ -553,6 +566,7 @@ function homeManager() {
   return `${demoBanner()}
     <p class="date">${esc(date)}</p>
     ${paySplit(todayISO())}
+    ${earningsBoard(todayISO())}
     <div class="stats">
       <button class="stat accent" type="button" data-action="go" data-view="equipo"><span>Pago de hoy</span><strong>${money(roundMoney(state.employees.reduce((total, emp) => total + sumEmployee(emp, todayISO()).earned, 0)))}</strong></button>
       <button class="stat" type="button" data-action="go-filter" data-filter="agotado"><span>Agotados</span><strong>${counts.agotado}</strong></button>
@@ -760,14 +774,14 @@ function nightSalaryOf(employeeId, day) {
 }
 
 function collectedOf(sales) {
-  const box = { yappy: 0, efectivo: 0 };
+  const box = { yappy: 0, efectivo: 0, transferencia: 0 };
   (sales || []).filter((sale) => !sale.voided).forEach((sale) => {
     (sale.payments || []).forEach((pay) => {
       const method = pay.method === 'yape' ? 'yappy' : pay.method;
-      if (method === 'yappy' || method === 'efectivo') box[method] += Number(pay.amount) || 0;
+      if (method === 'yappy' || method === 'efectivo' || method === 'transferencia') box[method] += Number(pay.amount) || 0;
     });
   });
-  return { yappy: roundMoney(box.yappy), efectivo: roundMoney(box.efectivo) };
+  return { yappy: roundMoney(box.yappy), efectivo: roundMoney(box.efectivo), transferencia: roundMoney(box.transferencia) };
 }
 
 function addPay(base, extra) {
@@ -780,6 +794,14 @@ function addPay(base, extra) {
 function payThrough(day) {
   const month = String(day || '').slice(0, 7);
   const end = todayISO();
+  // Las ventas del mes en curso siguen en el registro: se suma solo lo que está ahí.
+  if (month >= end.slice(0, 7)) {
+    return {
+      day: collectedOf(state.sales.filter((sale) => sale.date === day)),
+      month: collectedOf(state.sales.filter((sale) => String(sale.date || '').slice(0, 7) === month && sale.date <= end)),
+      label: 'Todo el mes',
+    };
+  }
   const savedMonth = state.sheetMonths?.[month];
   const fromSheet = savedMonth && (savedMonth.yappy != null || savedMonth.efectivo != null);
   if (fromSheet) {
@@ -820,6 +842,84 @@ function paySplit(day) {
       </article>
     </div>
     <p class="pay-board-day">Día ${when.getDate()} de ${esc(monthTitle)}</p>
+  </section>`;
+}
+
+function salesByPerson(sales) {
+  const people = new Map();
+  sales.filter((sale) => !sale.voided).forEach((sale) => {
+    const key = sale.employeeId || sale.employeeName;
+    const current = people.get(key) || { id: sale.employeeId, name: sale.employeeName || 'Empleado', count: 0, pay: 0, tips: 0, sold: 0, tires: 0, mode: sale.payMode };
+    const total = Number(sale.total) || 0;
+    current.count += 1;
+    current.pay += Number(sale.commissionAmount) || 0;
+    current.tips += Number(sale.tip) || 0;
+    current.sold += total;
+    current.tires += Math.min(total, tireAmountOf(sale));
+    people.set(key, current);
+  });
+  return people;
+}
+
+// Lo que gana el negocio en un día. Quien "me paga" aporta su monto fijo y se queda
+// con sus servicios; las llantas que vende siguen siendo del negocio.
+function earningsOf(day) {
+  const people = salesByPerson(state.sales.filter((sale) => sale.date === day));
+  const payers = new Map();
+  let sold = 0;
+  let cost = 0;
+  people.forEach((item, key) => {
+    const emp = state.employees.find((person) => person.id === item.id);
+    const mode = emp ? payModeOf(emp) : item.mode;
+    if (mode === 'otros') {
+      sold += item.tires;
+      payers.set(key, { name: emp ? emp.name : item.name, amount: emp ? Number(emp.otherAmount) || 0 : 0 });
+      return;
+    }
+    sold += item.sold;
+    if (!emp) cost += mode === 'salario' || mode === 'otro' ? 0 : item.pay;
+    else if (mode === 'salario') cost += Number(emp.dailySalary) || 0;
+    else if (mode === 'otro') cost += Number(emp.otherPay) || 0;
+    else if (mode === 'ambos') cost += (Number(emp.dailySalary) || 0) + item.pay;
+    else if (mode === 'porcentaje') cost += item.pay;
+  });
+  (state.nightDuties || []).filter((duty) => duty.date === day).forEach((duty) => {
+    if (!(Number(duty.quota) > 0)) cost += Number(duty.salary) || 0;
+    if (duty.coverEmployeeId && nightResult(duty).label === 'No fue') cost += Number(duty.coverAmount) || 0;
+  });
+  const fromPayers = [...payers.values()].reduce((sum, item) => sum + item.amount, 0);
+  return { sold: roundMoney(sold), cost: roundMoney(cost), payers, total: roundMoney(sold - cost + fromPayers) };
+}
+
+function earningsBoard(day) {
+  if (state.user.role !== 'gerente') return '';
+  const month = String(day).slice(0, 7);
+  const today = todayISO();
+  const current = month === today.slice(0, 7);
+  const inMonth = (item) => String(item.date || '').slice(0, 7) === month && item.date <= today;
+  const saleDays = state.sales.filter((sale) => !sale.voided && inMonth(sale)).map((sale) => sale.date);
+  if (!current && !saleDays.length) return '';
+  const days = [...new Set([...saleDays, ...(state.nightDuties || []).filter(inMonth).map((duty) => duty.date)])];
+  const box = earningsOf(day);
+  const payers = new Map(box.payers);
+  state.employees.forEach((emp) => {
+    if (emp.active !== false && payModeOf(emp) === 'otros' && !payers.has(emp.id)) payers.set(emp.id, { name: emp.name, amount: 0 });
+  });
+  const monthTotal = roundMoney(days.reduce((sum, date) => sum + earningsOf(date).total, 0));
+  const cell = (label, amount, extra = '') => `<div${extra}><span>${esc(label)}</span><strong>${money(amount)}</strong></div>`;
+  const note = payers.size
+    ? 'Ventas del negocio, menos salarios y comisiones, más lo que te pagan. De quien te paga se cuenta su monto fijo y las llantas que vendió.'
+    : 'Ventas del negocio, menos salarios y comisiones.';
+  return `<section class="pay-board earnings">
+    <h2>Lo que gana el negocio</h2>
+    <div class="strip">
+      ${cell(day === today ? 'Ganancia de hoy' : 'Ganancia del día', box.total, ' class="gain"')}
+      ${cell('Ventas del negocio', box.sold)}
+      ${cell('Salarios y comisiones', box.cost)}
+      ${[...payers.values()].map((item) => cell(`Paga ${item.name}`, item.amount)).join('')}
+      ${cell('Ganancia del mes', monthTotal)}
+    </div>
+    <p class="pay-board-day">${note} Cada monto fijo cuenta los días en que esa persona registró ventas. Las propinas quedan aparte.</p>
   </section>`;
 }
 
@@ -1177,6 +1277,11 @@ function quoteTicket(draft) {
   };
 }
 
+function unpricedLine(draft, quote) {
+  if (quote.subtotal > 0) return -1;
+  return (draft.lines || []).findIndex((line) => line.sectionId === 'otros' && !(quoteLine(line).base > 0));
+}
+
 function serviceChoices() {
   const options = [];
   (savedCatalog().sections || []).forEach((section) => {
@@ -1409,15 +1514,7 @@ function salesRegister() {
   const mine = manager ? state.sales : state.sales.filter((sale) => sale.employeeId === state.user.id);
   const rows = [...mine].filter((sale) => sale.date === state.day).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const daySales = rows.filter((sale) => !sale.voided);
-  const people = new Map();
-  daySales.forEach((sale) => {
-    const key = sale.employeeId || sale.employeeName;
-    const current = people.get(key) || { id: sale.employeeId, name: sale.employeeName || 'Empleado', count: 0, pay: 0, tips: 0 };
-    current.count += 1;
-    current.pay += Number(sale.commissionAmount) || 0;
-    current.tips += Number(sale.tip) || 0;
-    people.set(key, current);
-  });
+  const people = salesByPerson(daySales);
   const dayPay = collectedOf(daySales);
   const dayTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0));
   const tipsTotal = roundMoney(daySales.reduce((sum, sale) => sum + (Number(sale.tip) || 0), 0));
@@ -1426,6 +1523,8 @@ function salesRegister() {
     if (mode === 'otros') return item.tips;
     if (mode === 'salario') return (Number(emp.dailySalary) || 0) + item.tips;
     if (mode === 'otro') return (Number(emp.otherPay) || 0) + item.tips;
+    if (mode === 'ambos') return (Number(emp.dailySalary) || 0) + item.pay + item.tips;
+    if (mode === 'ausente') return item.tips;
     return item.pay + item.tips;
   };
   const payTotal = roundMoney([...people.values()].reduce((sum, item) => {
@@ -1471,11 +1570,13 @@ function salesRegister() {
     ${sheetNote}
     <section class="strip">
       <div><span>Total del día</span><strong>${money(dayTotal)}</strong></div>
-      <div><span>Yappy</span><strong>${money(payThrough(state.day).day.yappy)}</strong></div>
-      <div><span>Efectivo</span><strong>${money(payThrough(state.day).day.efectivo)}</strong></div>
+      <div><span>Yappy</span><strong>${money(dayPay.yappy)}</strong></div>
+      <div><span>Efectivo</span><strong>${money(dayPay.efectivo)}</strong></div>
+      ${dayPay.transferencia > 0 ? `<div><span>Transferencia</span><strong>${money(dayPay.transferencia)}</strong></div>` : ''}
       <div><span>Pago a empleados</span><strong>${money(payTotal)}</strong></div>
       <div><span>Propinas</span><strong>${money(tipsTotal)}</strong></div>
     </section>
+    ${earningsBoard(state.day)}
     ${sections}
     <div class="stats">${summary || `<div class="stat accent"><span>Pago de hoy</span><strong>${money(0)}</strong></div>`}</div>
     ${manager ? paySplit(state.day) : ''}
@@ -1584,8 +1685,11 @@ function saleFloat() {
       ${otros ? `<label class="field"><span>Descripción</span><textarea id="line-desc-${index}" maxlength="300">${esc(line.description || '')}</textarea></label><label class="field"><span>Valor</span><input id="line-price-${index}" inputmode="decimal" value="${esc(line.customPrice || '')}" placeholder="0"></label>` : ''}`;
   }).join('');
   const choices = serviceChoices().map((option) => `<option value="${esc(option.value)}">${esc(option.label)}</option>`).join('');
+  const typed = roundMoney(draft.methods.reduce((sum, method) => sum + (parseQty(draft.amounts[method]) || 0), 0));
   const priceLine = quote.total > 0
     ? `Servicios ${money(quote.subtotal)}${quote.discount ? ` − descuento ${money(quote.discount)}` : ''}. A cobrar ${money(quote.total)}.${quote.tip ? ` Propina ${money(quote.tip)}, aparte del cobro.` : ''} Los montos tienen que sumar ${money(quote.total)}.`
+    : unpricedLine(draft, quote) >= 0
+    ? `${typed > 0 ? `A cobrar ${money(typed)}, según lo anotado en el pago.` : 'Escribe el valor del trabajo o el monto del pago. Si no se cobró nada, déjalo vacío.'} La propina queda aparte, para el empleado.`
     : 'Si el descuento deja el servicio en cero, no hace falta anotar un pago. La propina queda aparte, para el empleado.';
   return `<form class="bubble" data-action="save-sale">
     <h2>${esc(sayRin(quote.title))}</h2>
@@ -2111,6 +2215,7 @@ async function onSubmit(event) {
       state.loginError = '';
       state.day = todayISO();
       render();
+      refreshQuietly();
       return;
     }
     if (action === 'save-stock') {
@@ -2191,14 +2296,16 @@ async function onSubmit(event) {
       });
       const paid = roundMoney(payments.reduce((sum, item) => sum + item.amount, 0));
       if (quote.total > 0 && Math.abs(paid - quote.total) > 0.009) throw new Error('Los montos deben sumar el precio del servicio, ya con el descuento.');
+      const fromPay = quote.total === 0 && paid > 0 ? unpricedLine(draft, quote) : -1;
+      if (quote.total === 0 && paid > 0 && fromPay < 0) throw new Error('El descuento dejó el servicio en cero. Quita el pago o baja el descuento.');
       const saved = await api('/api/sales', {
         method: 'POST',
         body: {
-          lines: draft.lines.map((line) => ({
+          lines: draft.lines.map((line, index) => ({
             sectionId: line.sectionId,
             rim: line.rim,
             itemId: line.itemId,
-            customPrice: line.sectionId === 'otros' && String(line.customPrice ?? '').trim() !== '' ? parseQty(line.customPrice) : (line.customPrice || ''),
+            customPrice: index === fromPay ? paid : line.sectionId === 'otros' && String(line.customPrice ?? '').trim() !== '' ? parseQty(line.customPrice) : (line.customPrice || ''),
             description: line.description || '',
             qty: line.sectionId === 'venta_llanta' ? lineQty(line) : 1,
           })),
@@ -2457,10 +2564,18 @@ document.addEventListener('visibilitychange', () => {
   refresh().catch(() => {});
 });
 
-document.addEventListener('go-db-updated', () => {
-  if (!canRefreshQuietly()) return;
-  refresh().catch(() => {});
-});
+// store.js avisa en window cuando llegan datos más nuevos.
+window.addEventListener('go-db-updated', () => refreshQuietly());
+
+function refreshQuietly() {
+  if (!state.user) return;
+  api('/api/bootstrap').then((data) => {
+    if (!state.user || data.user.id !== state.user.id) return;
+    apply(data);
+    // Cuentas y Noche tienen formularios abiertos; ahí no se redibuja.
+    if (canRefreshQuietly() && !['cuentas', 'noche'].includes(currentView())) render();
+  }).catch(() => {});
+}
 
 async function init() {
   render();

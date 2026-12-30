@@ -113,6 +113,22 @@
     });
   }
 
+  // Una venta de "Otros" sin valor, pero con pago anotado, vale lo que se cobró.
+  function fillPaidTotal(sale) {
+    if (!sale || Number(sale.total) > 0 || Number(sale.discount) > 0) return sale;
+    const paid = roundMoney((sale.payments || []).reduce((sum, pay) => sum + (Number(pay && pay.amount) || 0), 0));
+    if (!(paid > 0)) return sale;
+    sale.total = paid;
+    sale.unitPrice = paid;
+    const line = (sale.lines || []).find((item) => item && item.sectionId === 'otros' && !(Number(item.price) > 0));
+    if (line) line.price = paid;
+    if (sale.payMode === 'porcentaje') {
+      sale.commissionBase = roundMoney(Math.max(0, paid - (Number(sale.tireAmount) || 0)));
+      sale.commissionAmount = roundMoney(sale.commissionBase * (Number(sale.commissionPercent) || 0) / 100);
+    }
+    return sale;
+  }
+
   function cleanText(value, max) {
     return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
   }
@@ -484,6 +500,7 @@
     if (!(Number(data.settings.nightAbsentPay) > 0)) data.settings.nightAbsentPay = 20;
     data.nightDuties ||= [];
     data.sales ||= [];
+    data.sales.forEach(fillPaidTotal);
     data.sheetMonths ||= {};
     data.sheetDays ||= {};
     data.archivedPay ||= {};
@@ -655,7 +672,7 @@
       employees,
       shifts: db.shifts.filter((item) => isManager || item.employeeId === user.id),
       nightDuties: (db.nightDuties || []).filter((item) => isManager || item.employeeId === user.id || item.coverEmployeeId === user.id),
-      sales: db.sales.filter((item) => isManager || item.employeeId === user.id),
+      sales: db.sales.filter((item) => isManager || item.employeeId === user.id).map(fillPaidTotal),
       sheetMonths: db.sheetMonths || {},
       sheetDays: db.sheetDays || {},
       archivedPay: db.archivedPay || {},
@@ -1074,7 +1091,11 @@
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
       try {
-        const totals = await scriptCall({ action: 'totales' });
+        // Espera la copia más reciente para que los totales no salgan de datos viejos.
+        const [totals] = await Promise.all([
+          scriptCall({ action: 'totales' }).catch(() => null),
+          reconciling ? pushQueue : null,
+        ]);
         if (totals && totals.ok && totals.months) {
           db.sheetMonths = totals.months;
           db.sheetDays = totals.days || {};
@@ -1287,7 +1308,7 @@
       const discount = String(body.discount ?? '').trim() === '' ? 0 : cleanNumber(body.discount, { min: 0, label: 'El descuento' });
       if (discount - subtotal > 0.009) fail(400, 'El descuento no puede pasar el precio del servicio.');
       const tip = String(body.tip ?? '').trim() === '' ? 0 : cleanNumber(body.tip, { min: 0, label: 'La propina' });
-      const charged = roundMoney(subtotal - discount);
+      let charged = roundMoney(subtotal - discount);
       const methods = new Set(['yappy', 'efectivo', 'transferencia']);
       const payments = Array.isArray(body.payments) ? body.payments : [];
       if (charged > 0 && (payments.length < 1 || payments.length > 2)) fail(400, 'Elige uno o dos métodos de pago.');
@@ -1300,6 +1321,12 @@
       if (new Set(cleanPayments.map((item) => item.method)).size !== cleanPayments.length) fail(400, 'No repitas el mismo método de pago.');
       const paid = roundMoney(cleanPayments.reduce((sum, item) => sum + item.amount, 0));
       if (charged > 0 && Math.abs(paid - charged) > 0.009) fail(400, 'Los montos deben sumar el precio del servicio, ya con el descuento.');
+      if (charged === 0 && paid > 0) {
+        const unpriced = resolved.find((line) => line.sectionId === 'otros' && !(line.price > 0));
+        if (subtotal > 0 || !unpriced) fail(400, 'El descuento dejó el servicio en cero. Quita el pago o baja el descuento.');
+        unpriced.price = paid;
+        charged = paid;
+      }
       const total = charged;
       const payMode = earnsPercent(employee) ? 'porcentaje' : (employee.payMode === 'otros' ? 'otros' : 'salario');
       const percent = payMode === 'porcentaje' ? Number(employee.commissionPercent) || 0 : 0;
